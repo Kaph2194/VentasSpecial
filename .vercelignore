@@ -1,5 +1,0 @@
-# Solo se publica la página; el backend (Apps Script), el instalador y la documentación no.
-apps-script/
-servidor/
-*.md
-demo.js

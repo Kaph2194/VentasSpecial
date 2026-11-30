@@ -25,7 +25,7 @@ App para el equipo comercial, construida sobre el módulo de **Cartera** de Spec
 
 ## Dirección de la app
 
-La app funciona **solo con datos reales**: **https://ventas.specialcar.com.co** (respaldo: https://kaph2194.github.io/VentasSpecial/) (el modo demo se desactivó el 23/11/2026; `?real` ya no es necesario, pero los enlaces antiguos con `?real` siguen funcionando).
+La app funciona **solo con datos reales**: **https://ventas.specialcar.com.co** (la dirección anterior https://kaph2194.github.io/VentasSpecial/ redirige aquí) (el modo demo se desactivó el 23/11/2026; `?real` ya no es necesario, pero los enlaces antiguos con `?real` siguen funcionando).
 
 ---
 
@@ -74,17 +74,14 @@ Compartir la dirección de la app con el equipo para que cada uno se registre en
 
 ---
 
-## Dirección oficial: https://ventas.specialcar.com.co (Vercel)
+## Dirección oficial: https://ventas.specialcar.com.co (GitHub Pages)
 
-La página se publica en **Vercel** con el subdominio `ventas.specialcar.com.co` (HTTPS gratuito y automático). Cada cambio que se sube a GitHub (`main`) se publica solo. La configuración está en [`vercel.json`](vercel.json) (sitio estático, sin compilación) y [`.vercelignore`](.vercelignore) (no publica el backend, el instalador ni la documentación).
+La página se publica con **GitHub Pages** (repositorio `Kaph2194/VentasSpecial`, rama `main`) y el subdominio propio **ventas.specialcar.com.co**, con HTTPS gratuito. El archivo [`CNAME`](CNAME) le indica a GitHub Pages el dominio; cada cambio subido a `main` se publica solo. La antigua dirección https://kaph2194.github.io/VentasSpecial/ redirige al subdominio.
 
-1. Vercel → **Add New… → Project** → importar el repositorio `Kaph2194/VentasSpecial` → *Framework Preset*: **Other** → **Deploy**.
-2. En **DNS Records** de `specialcar.com.co`, borrar el registro **A `ventas` → 38.225.51.180** (era para el servidor Ubuntu).
-3. En el proyecto → **Settings → Domains** → agregar `ventas.specialcar.com.co` (Vercel crea el registro DNS y el certificado).
-4. Google Cloud → *Credenciales* → ID de cliente *Ventas web* → **Orígenes autorizados de JavaScript** → agregar `https://ventas.specialcar.com.co`.
-5. Apps Script: publicar la versión `2026-11-30.1` (tiene `CONFIG.URL_APP = 'https://ventas.specialcar.com.co'` para los enlaces y el logo de los correos).
-
-GitHub Pages (https://kaph2194.github.io/VentasSpecial/) sigue funcionando como respaldo con los mismos datos.
+1. **DNS (en Vercel → Domains → specialcar.com.co → DNS Records):** borrar el registro **A `ventas` → 38.225.51.180** y agregar **CNAME `ventas` → `kaph2194.github.io`** (TTL 60). No se cambia nada más de Vercel.
+2. **GitHub → VentasSpecial → Settings → Pages:** *Custom domain* = `ventas.specialcar.com.co` (lo pone el archivo `CNAME`); cuando aparezca el certificado, activar **Enforce HTTPS**.
+3. **Google Cloud → Credenciales → ID de cliente *Ventas web* → Orígenes autorizados de JavaScript:** agregar `https://ventas.specialcar.com.co`.
+4. **Apps Script:** publicar la versión `2026-11-30.1` (`CONFIG.URL_APP = 'https://ventas.specialcar.com.co'` para los correos).
 
 ## Alternativa: publicar en el servidor Ubuntu (requiere abrir puertos en el router)
 
@@ -148,5 +145,5 @@ Logos en `img/`: `logo-blanco.png` (transparente, para la cabecera y el PDF), `l
 | `reportes.js` | Reportes, Excel e informe imprimible. |
 | `demo.js` | Modo demo antiguo (ya no se carga en la página; se conserva para pruebas locales). |
 | `apps-script/Ventas.gs`, `apps-script/appsscript.json` | Backend (Sheets + Calendar + Drive + Gmail). |
-| `vercel.json`, `.vercelignore` | Publicación en Vercel (sitio estático, sin compilación). |
+| `CNAME` | Subdominio propio de GitHub Pages (ventas.specialcar.com.co). |
 | `servidor/instalar-ubuntu.sh` | Instalador para publicar la página en el servidor Ubuntu con el subdominio y HTTPS. |
