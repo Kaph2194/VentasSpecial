@@ -74,6 +74,26 @@ Compartir la dirección de la app con el equipo para que cada uno se registre en
 
 ---
 
+## Publicar en el servidor Ubuntu con el subdominio ventas.specialcar.com.co
+
+La página también puede servirse desde el servidor Ubuntu de la empresa (el mismo del digiturno) en **https://ventas.specialcar.com.co**. El backend sigue siendo el mismo Apps Script; el servidor solo entrega la página.
+
+1. **Instalar en el servidor.** En la terminal del servidor (por ejemplo, la consola web `https://IP-del-servidor:9090` → Terminal) pegue:
+   ```
+   curl -fsSL https://raw.githubusercontent.com/Kaph2194/VentasSpecial/main/servidor/instalar-ubuntu.sh | sudo bash -s -- ventas.specialcar.com.co
+   ```
+   El instalador ([`servidor/instalar-ubuntu.sh`](servidor/instalar-ubuntu.sh)) descarga la app a `/opt/ventas`, publica la página en `/var/www/ventas` y la **actualiza sola desde GitHub cada 5 minutos**. Si el servidor ya tiene **nginx** o **apache**, solo agrega un sitio nuevo para el subdominio; si no tiene ninguno, instala **Caddy**. No toca el digiturno ni otras páginas. Al final muestra la IP pública y el registro DNS que hay que crear.
+2. **DNS en Vercel.** Vercel → *Domains* → `specialcar.com.co` → *DNS Records* → *Add*: **Name** `ventas`, **Type** `A`, **Value** = la IP pública que mostró el instalador, **TTL** 60.
+3. **Router (si el servidor está en la oficina).** Reenviar los puertos **TCP 80 y 443** del router hacia la IP local del servidor (la muestra el instalador). Si el proveedor de internet cambia la IP pública, hay que actualizar el registro A.
+4. **Certificado HTTPS.** Con el DNS y los puertos listos, vuelva a pegar el mismo comando: pide el certificado gratuito de Let's Encrypt (se renueva solo). Con Caddy se pide automáticamente.
+5. **Google y correos.**
+   - En <https://console.cloud.google.com> → *Credenciales* → el ID de cliente *Ventas web* → **Orígenes autorizados de JavaScript** → agregar `https://ventas.specialcar.com.co` (sin esto, el botón "Continuar con Google" no funciona en el subdominio).
+   - En `Ventas.gs`, cambiar `CONFIG.URL_APP` a `'https://ventas.specialcar.com.co'` y publicar una nueva versión (los correos enlazan y muestran el logo desde esa dirección).
+
+La dirección de GitHub Pages (https://kaph2194.github.io/VentasSpecial/) sigue funcionando como respaldo.
+
+Comandos útiles en el servidor: `sudo /opt/ventas/actualizar.sh` (traer ya la última versión), `systemctl list-timers ventas-actualizar.timer`, `journalctl -u ventas-actualizar -n 20`.
+
 ## Cosas a tener en cuenta
 
 - **Calendario del comercial:** el evento llega como invitación. En Gmail se agrega solo al calendario (si el comercial tiene activado *Agregar invitaciones a mi calendario*; si no, debe aceptar la primera invitación). Los recordatorios en el calendario del comercial son los **predeterminados de su propio calendario** (Google no deja imponerlos al invitado); por eso además está el correo diario de agenda. Desde la ficha y la agenda también hay botones **📅 Google Calendar** y **📅 .ics** (Outlook/iPhone).
@@ -116,3 +136,4 @@ Logos en `img/`: `logo-blanco.png` (transparente, para la cabecera y el PDF), `l
 | `reportes.js` | Reportes, Excel e informe imprimible. |
 | `demo.js` | Modo demo antiguo (ya no se carga en la página; se conserva para pruebas locales). |
 | `apps-script/Ventas.gs`, `apps-script/appsscript.json` | Backend (Sheets + Calendar + Drive + Gmail). |
+| `servidor/instalar-ubuntu.sh` | Instalador para publicar la página en el servidor Ubuntu con el subdominio y HTTPS. |
