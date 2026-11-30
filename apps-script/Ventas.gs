@@ -26,7 +26,7 @@
  */
 
 // Versión del backend: la app avisa si la página espera una versión distinta
-const VERSION_BACKEND = '2026-11-23.3';
+const VERSION_BACKEND = '2026-11-30.1';
 
 const CONFIG = {
   EMPRESA: {
@@ -40,7 +40,7 @@ const CONFIG = {
   },
   NOMBRE_REMITENTE: 'Ventas - Special Car',
   ZONA: 'America/Bogota',
-  URL_APP: 'https://kaph2194.github.io/VentasSpecial',                       // URL pública de la app (GitHub Pages); se pone en los correos y eventos
+  URL_APP: 'https://ventas.specialcar.com.co',                                // URL pública de la app (Vercel; respaldo: GitHub Pages); se pone en los correos y eventos
   SHEET_ID: '',                      // vacío = se crea "Ventas - Seguimiento comercial" en el Drive de la cuenta dueña
   CALENDARIO_NOMBRE: 'Ventas - Seguimientos',  // '' = calendario principal de la cuenta dueña
   ENVIAR_INVITACIONES: true,         // el comercial recibe la invitación (así queda en SU calendario, sea Gmail u otro)

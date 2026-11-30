@@ -25,7 +25,7 @@ App para el equipo comercial, construida sobre el módulo de **Cartera** de Spec
 
 ## Dirección de la app
 
-La app funciona **solo con datos reales**: https://kaph2194.github.io/VentasSpecial/ (el modo demo se desactivó el 23/11/2026; `?real` ya no es necesario, pero los enlaces antiguos con `?real` siguen funcionando).
+La app funciona **solo con datos reales**: **https://ventas.specialcar.com.co** (respaldo: https://kaph2194.github.io/VentasSpecial/) (el modo demo se desactivó el 23/11/2026; `?real` ya no es necesario, pero los enlaces antiguos con `?real` siguen funcionando).
 
 ---
 
@@ -74,7 +74,19 @@ Compartir la dirección de la app con el equipo para que cada uno se registre en
 
 ---
 
-## Publicar en el servidor Ubuntu con el subdominio ventas.specialcar.com.co
+## Dirección oficial: https://ventas.specialcar.com.co (Vercel)
+
+La página se publica en **Vercel** con el subdominio `ventas.specialcar.com.co` (HTTPS gratuito y automático). Cada cambio que se sube a GitHub (`main`) se publica solo. La configuración está en [`vercel.json`](vercel.json) (sitio estático, sin compilación) y [`.vercelignore`](.vercelignore) (no publica el backend, el instalador ni la documentación).
+
+1. Vercel → **Add New… → Project** → importar el repositorio `Kaph2194/VentasSpecial` → *Framework Preset*: **Other** → **Deploy**.
+2. En **DNS Records** de `specialcar.com.co`, borrar el registro **A `ventas` → 38.225.51.180** (era para el servidor Ubuntu).
+3. En el proyecto → **Settings → Domains** → agregar `ventas.specialcar.com.co` (Vercel crea el registro DNS y el certificado).
+4. Google Cloud → *Credenciales* → ID de cliente *Ventas web* → **Orígenes autorizados de JavaScript** → agregar `https://ventas.specialcar.com.co`.
+5. Apps Script: publicar la versión `2026-11-30.1` (tiene `CONFIG.URL_APP = 'https://ventas.specialcar.com.co'` para los enlaces y el logo de los correos).
+
+GitHub Pages (https://kaph2194.github.io/VentasSpecial/) sigue funcionando como respaldo con los mismos datos.
+
+## Alternativa: publicar en el servidor Ubuntu (requiere abrir puertos en el router)
 
 La página también puede servirse desde el servidor Ubuntu de la empresa (el mismo del digiturno) en **https://ventas.specialcar.com.co**. El backend sigue siendo el mismo Apps Script; el servidor solo entrega la página.
 
@@ -136,4 +148,5 @@ Logos en `img/`: `logo-blanco.png` (transparente, para la cabecera y el PDF), `l
 | `reportes.js` | Reportes, Excel e informe imprimible. |
 | `demo.js` | Modo demo antiguo (ya no se carga en la página; se conserva para pruebas locales). |
 | `apps-script/Ventas.gs`, `apps-script/appsscript.json` | Backend (Sheets + Calendar + Drive + Gmail). |
+| `vercel.json`, `.vercelignore` | Publicación en Vercel (sitio estático, sin compilación). |
 | `servidor/instalar-ubuntu.sh` | Instalador para publicar la página en el servidor Ubuntu con el subdominio y HTTPS. |
