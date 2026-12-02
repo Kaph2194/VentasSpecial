@@ -26,7 +26,7 @@
  */
 
 // Versión del backend: la app avisa si la página espera una versión distinta
-const VERSION_BACKEND = '2026-11-30.1';
+const VERSION_BACKEND = '2026-12-02.1';
 
 const CONFIG = {
   EMPRESA: {
@@ -117,6 +117,7 @@ function doPost(e) {
       case 'cerrarSesion':       PropertiesService.getScriptProperties().deleteProperty('SES_' + p.token); return json_({ ok: true });
       case 'obtenerDatos':       return json_(obtenerDatos_(u, p.version));
       case 'guardarLead':        return json_(guardarLead_(u, p.lead));
+      case 'importarLeads':      return json_(importarLeads_(u, p.leads, p.comercial));
       case 'guardarCotizacion':  return json_(guardarCotizacion_(u, p.cotizacion, p.pdfBase64, p.archivo));
       case 'obtenerArchivo':     return json_(obtenerArchivo_(u, p.cotizacionId));
       case 'enviarCotizacion':   return json_(enviarCotizacion_(u, p));
@@ -230,8 +231,6 @@ function datosPerfil_(d) {
     ciudad: t(d.ciudad, 60), direccion: t(d.direccion, 120), contactoEmergencia: t(d.contactoEmergencia, 80), telEmergencia: t(String(d.telEmergencia || '').replace(/[^\d+ ]/g, ''), 20), foto: String(d.foto || '') };
   if (r.nombre.length < 5 || r.nombre.indexOf(' ') < 0) throw new Error('Escribe tu nombre y apellido');
   if (r.telefono.replace(/\D/g, '').length < 7) throw new Error('Escribe tu número de celular');
-  if (r.documento.replace(/\W/g, '').length < 5) throw new Error('Escribe tu número de cédula');
-  if (r.ciudad.length < 3) throw new Error('Escribe tu ciudad');
   if (r.foto && !(/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(r.foto) && r.foto.length <= 45000) && !/^https:\/\/[a-z0-9.-]*googleusercontent\.com\//.test(r.foto)) r.foto = '';
   return r;
 }
@@ -378,8 +377,8 @@ function guardarPerfil_(u, datos) {
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   try {
     const h = hoja_('Usuarios', ENC_USUARIOS);
-    h.getRange(u.fila, 2).setValue(d.nombre); h.getRange(u.fila, 5).setValue(d.telefono);
-    h.getRange(u.fila, 10, 1, 6).setValues([[d.documento, d.ciudad, d.direccion, d.contactoEmergencia, d.telEmergencia, d.foto]]);
+    // el perfil solo pide nombre, celular y foto: los demás datos que ya existían en la hoja se conservan
+    h.getRange(u.fila, 2).setValue(d.nombre); h.getRange(u.fila, 5).setValue(d.telefono); h.getRange(u.fila, 15).setValue(d.foto);
     tocarVersion_();
   } finally { lock.releaseLock(); }
   return { ok: true, usuario: publico_(usuarioPorCorreo_(u.correo), u) };
@@ -546,6 +545,18 @@ function guardarLead_(u, lead) {
     }
     // la venta exige el cierre (valores) y la entrega exige además los 4 documentos
     const cambiaEstado = !previo || previo.estado !== lead.estado;
+    // fecha del lead = día en que se crea o se sube; fecha de contacto = día en que sale de "Nuevo" (se registra sola)
+    lead.fechaLead = previo ? (previo.fechaLead || previo.fechaContacto || fechaLoc_(previo.creado)) : hoyISO_();
+    if (!previo) lead.fechaContacto = lead.estado === 'nuevo' || lead.estado === 'perdido' ? '' : hoyISO_();
+    else {
+      // en leads anteriores a este cambio la "fecha de contacto" era la fecha de ingreso: mientras sigan en Nuevo pasa a ser la fecha del lead
+      const fcPrev = !previo.fechaLead && previo.estado === 'nuevo' ? '' : (previo.fechaContacto || '');
+      lead.fechaContacto = fcPrev || (previo.estado === 'nuevo' && lead.estado !== 'nuevo' && lead.estado !== 'perdido' ? hoyISO_() : '');
+    }
+    // vehículo de interés: obligatorio desde "Contactado" en adelante, o desde el inicio si es una visita en vitrina
+    if (cambiaEstado && faltaVehiculo_(lead)) throw new Error(esVitrina_(lead.origen) && lead.estado === 'nuevo'
+      ? 'En una visita en vitrina indica la marca y la referencia del vehículo de interés'
+      : 'Para pasar a "' + ESTADO_TXT_[lead.estado] + '" indica la marca y la referencia del vehículo de interés');
     if (cambiaEstado && GANADOS_.indexOf(lead.estado) >= 0 && !(lead.venta && Number(lead.venta.valorVenta) > 0)) throw new Error('Para pasar a ' + ESTADO_TXT_[lead.estado] + ' registra el cierre de venta (valor de venta, valor neto, membresía y documentos)');
     if (cambiaEstado && lead.estado === 'entregado') { const f = docsFaltantes_(lead.venta); if (f.length) throw new Error('Para finalizar como Entregado faltan documentos: ' + f.join(', ')); }
     if (GANADOS_.indexOf(lead.estado) >= 0) lead.fechaVenta = (lead.venta && lead.venta.fecha) || lead.fechaVenta || hoyISO_(); else delete lead.fechaVenta;
@@ -561,15 +572,72 @@ function guardarLead_(u, lead) {
   return res;
 }
 
+const esVitrina_ = o => /vitrina|showroom/i.test(String(o || ''));
+function faltaVehiculo_(l) {
+  const exige = esVitrina_(l.origen) || (l.estado !== 'nuevo' && l.estado !== 'perdido');
+  return exige && !(String(l.marca || '').trim() && String(l.referencia || '').trim());
+}
+
+/**
+ * Carga masiva (base diaria de Meta/KOMMO en Excel): crea los leads en estado "Nuevo", asignados a `comercial`
+ * (el comercial que la sube se los asigna a sí mismo). Omite filas sin nombre/teléfono y teléfonos ya existentes.
+ */
+function importarLeads_(u, filas, comercial) {
+  if (!Array.isArray(filas) || !filas.length) throw new Error('La base no tiene filas');
+  if (filas.length > 500) throw new Error('Máximo 500 leads por carga');
+  const usuarios = leerUsuarios_(), alc = alcance_(u, usuarios);
+  comercial = normCorreo_(u.rol === 'comercial' || !comercial ? u.correo : comercial);
+  if (alc && !alc[comercial]) throw new Error('Solo puedes asignar leads a comerciales de tu equipo');
+  const com = usuarios.filter(x => x.correo === comercial)[0];
+  if (!com || !com.activo) throw new Error('El comercial asignado no está registrado o está inactivo: ' + comercial);
+  const t = (x, n) => String(x == null ? '' : x).trim().replace(/\s+/g, ' ').slice(0, n || 200);
+  const tel10 = x => String(x || '').replace(/\D/g, '').slice(-10);
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  const creados = [], omitidos = [];
+  try {
+    const todos = leerLeads_(), vistos = {};
+    todos.forEach(l => { const k = tel10(l.telefono); if (k) vistos[k] = l; });
+    const ahora = new Date().toISOString(), hoy = hoyISO_();
+    const nuevos = [];
+    filas.forEach((f, i) => {
+      const fila = f && f.fila || i + 2;
+      const prospecto = t(f && f.prospecto, 80), telefono = t(f && f.telefono, 25);
+      if (!prospecto || tel10(telefono).length < 7) { omitidos.push({ fila: fila, prospecto: prospecto, motivo: !prospecto ? 'Sin nombre' : 'Teléfono inválido' }); return; }
+      const dup = vistos[tel10(telefono)];
+      if (dup) { omitidos.push({ fila: fila, prospecto: prospecto, motivo: dup.id ? 'Ya existe: ' + dup.id + ' (' + (dup.nombreComercial || dup.comercial) + ')' : 'Repetido en la misma base' }); return; }
+      const lead = { id: 'L-' + pad_(siguiente_('LEAD'), 4), estado: 'nuevo', prospecto: prospecto, telefono: telefono, correo: t(f.correo, 120).toLowerCase(),
+        ciudad: t(f.ciudad, 60), origen: t(f.origen, 60) || 'Formulario', marca: t(f.marca, 40), referencia: t(f.referencia, 60), formaPago: 'Por definir',
+        observaciones: t(f.observaciones, 1000), calificacion: f.calificacion && typeof f.calificacion === 'object' ? f.calificacion : undefined,
+        fechaLead: hoy, fechaContacto: '', fechaSeguimiento: '', horaSeguimiento: '', comercial: comercial, nombreComercial: com.nombre,
+        creado: ahora, creadoPor: u.correo, actualizado: ahora, actualizadoPor: u.correo, nCotizaciones: 0, importado: hoy, seguimientos: [],
+        historial: [{ id: 'H-' + Utilities.getUuid().slice(0, 8), fecha: ahora, de: '', a: 'nuevo', nota: 'Lead creado desde la base cargada' + (f.archivo ? ' (' + t(f.archivo, 80) + ')' : ''), usuario: u.correo }] };
+      vistos[tel10(telefono)] = { id: '', prospecto: prospecto };
+      nuevos.push(lead); creados.push(lead.id);
+    });
+    if (nuevos.length) {
+      const h = hoja_('Leads', ENC_LEADS);
+      h.getRange(h.getLastRow() + 1, 1, nuevos.length, ENC_LEADS.length).setValues(nuevos.map(filaLead_));
+      const b = hoja_('Bitacora', ENC_BITACORA);
+      b.getRange(b.getLastRow() + 1, 1, nuevos.length, ENC_BITACORA.length).setValues(nuevos.map(l => { const x = l.historial[0];
+        return [new Date(x.fecha), l.id, l.prospecto, l.nombreComercial, 'Estado', '', 'Nuevo', x.nota, '', u.correo, x.id]; }));
+      tocarVersion_();
+    }
+  } finally { lock.releaseLock(); }
+  return { ok: true, creados: creados, omitidos: omitidos, comercial: comercial };
+}
+
 function escribirLead_(l, fila) {
   const h = hoja_('Leads', ENC_LEADS);
+  const datos = filaLead_(l);
+  if (fila) h.getRange(fila, 1, 1, datos.length).setValues([datos]);
+  else h.appendRow(datos);
+}
+function filaLead_(l) {
   const ult = (l.seguimientos || []).slice(-1)[0];
-  const datos = [l.id, l.fechaContacto || '', l.prospecto || '', "'" + String(l.telefono || ''), l.correo || '', l.documento ? "'" + l.documento : '', l.ciudad || '',
+  return [l.id, l.fechaContacto || '', l.prospecto || '', "'" + String(l.telefono || ''), l.correo || '', l.documento ? "'" + l.documento : '', l.ciudad || '',
     l.marca || '', l.referencia || '', l.version || '', l.origen || '', ESTADO_TXT_[l.estado] || l.estado, l.fechaSeguimiento || '', l.horaSeguimiento || '',
     l.comercial, l.nombreComercial || '', Number(l.valorEstimado) || '', l.formaPago || '', l.motivoPerdida || '', l.observaciones || '', l.nCotizaciones || 0,
     ult ? String(ult.fecha).slice(0, 10) + ' · ' + (ult.medio || '') + ' · ' + (ult.resultado || '') : '', l.fechaVenta || '', l.creado ? new Date(l.creado) : '', new Date(), JSON.stringify(limpio_(l))];
-  if (fila) h.getRange(fila, 1, 1, datos.length).setValues([datos]);
-  else h.appendRow(datos);
 }
 
 // Bitácora plana (una fila por cambio de estado o gestión) para filtrar en Sheets
@@ -962,7 +1030,7 @@ function htmlInformeDia_(leads, cots, usuarios, per, titulo) {
     (l.historial || []).forEach(h => { if (enP(h.fecha) && h.de) cambios.push({ l: l, h: h }); });
   });
   gest.sort((a, b) => String(a.g.fecha).localeCompare(String(b.g.fecha)));
-  const nuevos = leads.filter(l => enP(l.fechaContacto));
+  const nuevos = leads.filter(l => enP(l.fechaLead || l.fechaContacto));
   const cotP = cots.filter(c => enP(c.fecha));
   const ventas = leads.filter(l => GANADOS_.indexOf(l.estado) >= 0 && enP(l.fechaVenta));
   const perdidos = leads.filter(l => l.estado === 'perdido' && enP(l.fechaCierre));

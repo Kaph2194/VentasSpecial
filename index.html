@@ -18,7 +18,7 @@
     <p class="td-sub" id="lg-sub">Ingresa con tu cuenta de Google o con tu correo</p>
     <form id="lg-paso1" onsubmit="pedirCodigo(event)">
       <div class="lg-tabs"><button type="button" id="lg-tab-entrar" class="activo" onclick="modoRegistro(false)">Ingresar</button><button type="button" id="lg-tab-registro" onclick="modoRegistro(true)">Crear cuenta</button></div>
-      <p class="lg-reg-google lg-reg hidden">Para crear tu cuenta <b>ingresa con tu cuenta de Google</b>. Después completas tus datos de contacto (celular, cédula, ciudad y, si quieres, tu foto).</p>
+      <p class="lg-reg-google lg-reg hidden">Para crear tu cuenta <b>ingresa con tu cuenta de Google</b>. Después solo completas tu nombre, tu celular y, si quieres, tu foto.</p>
       <div id="lg-google-box" class="lg-google-box hidden"><div id="lg-google"></div><div class="lg-sep lg-entrar"><span>o con tu correo</span></div></div>
       <p id="lg-sin-google" class="lg-aviso lg-reg hidden">El registro con Google se está activando. Vuelve a intentarlo en unos minutos o pide a gerencia que te agregue.</p>
       <div class="lg-entrar">
@@ -63,6 +63,7 @@
         <button class="nav-btn hidden" id="nav-usuarios" onclick="irAVista('usuarios')">👥 Usuarios <span class="tab-n hidden">0</span></button>
       </nav>
       <div class="header-actions">
+        <button class="btn btn-outline btn-sm" onclick="abrirCargaBase()" title="Subir la base diaria de leads (Excel o CSV)">⬆ Cargar base</button>
         <button class="btn btn-primary" onclick="abrirFormLead()">+ Nuevo lead</button>
         <button class="user-chip" id="user-chip" onclick="abrirMiPerfil()" title="Mi perfil"></button>
         <button class="btn btn-outline btn-sm" onclick="cerrarSesion()" title="Cerrar sesión">Salir</button>
@@ -100,7 +101,7 @@
           <select id="lSeg" onchange="renderLeads()">
             <option value="">Seguimiento: todos</option><option value="vencido">Vencidos</option><option value="hoy">Para hoy</option><option value="semana">Próximos 7 días</option><option value="sin">Sin fecha</option><option value="singestion">Sin actividad en 3 días</option>
           </select>
-          <label class="chk" title="Fecha de contacto desde / hasta">Contacto <input type="date" id="lDesde" onchange="renderLeads()"/> a <input type="date" id="lHasta" onchange="renderLeads()"/></label>
+          <label class="chk" title="Fecha del lead (cuando se creó o se subió) desde / hasta">Fecha lead <input type="date" id="lDesde" onchange="renderLeads()"/> a <input type="date" id="lHasta" onchange="renderLeads()"/></label>
           <button class="btn btn-sm btn-clear" onclick="limpiarFiltrosLeads()">✕ Limpiar</button>
           <span class="ley-sep"></span>
           <span id="l-count" class="count-label"></span>
@@ -112,7 +113,7 @@
               <th class="th-fix" data-ord="id" onclick="ordenarLeads('id')"># Lead</th>
               <th data-ord="prospecto" onclick="ordenarLeads('prospecto')">Prospecto</th>
               <th>Teléfono</th>
-              <th data-ord="fechaContacto" onclick="ordenarLeads('fechaContacto')">F. contacto</th>
+              <th data-ord="fechaLead" onclick="ordenarLeads('fechaLead')">F. lead</th>
               <th data-ord="fechaSeguimiento" onclick="ordenarLeads('fechaSeguimiento')">F. seguimiento</th>
               <th data-ord="marca" onclick="ordenarLeads('marca')">Marca</th>
               <th data-ord="referencia" onclick="ordenarLeads('referencia')">Referencia</th>

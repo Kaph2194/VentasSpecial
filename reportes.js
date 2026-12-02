@@ -26,14 +26,14 @@ function datosReporte() {
   const leads = leadsVisibles().filter(l => (!com || l.comercial === com) && (!marca || l.marca === marca));
   const ids = new Set(leads.map(l => l.id));
   const cots = S.cotizaciones.filter(c => ids.has(c.leadId));
-  const nuevos = leads.filter(l => enRango(l.fechaContacto, r));
+  const nuevos = leads.filter(l => enRango(l.fechaLead, r));
   const ventas = leads.filter(l => GANADOS.includes(l.estado) && enRango(l.fechaVenta, r));
   const perdidos = leads.filter(l => l.estado === 'perdido' && enRango(l.fechaCierre || l.actualizado, r));
   const cotR = cots.filter(c => enRango(c.fecha, r));
   const gest = []; leads.forEach(l => (l.seguimientos || []).forEach(s => { if (enRango(s.fecha, r) && s.medio !== 'Cotización') gest.push(Object.assign({ lead: l }, s)); }));
   const activos = leads.filter(esActivo);
   const vencidos = activos.filter(l => l.fechaSeguimiento && diasR(l.fechaSeguimiento) < 0);
-  const diasCierre = ventas.map(l => (parseD(l.fechaVenta) - parseD(l.fechaContacto)) / 86400000).filter(n => n >= 0);
+  const diasCierre = ventas.map(l => (parseD(l.fechaVenta) - parseD(l.fechaLead)) / 86400000).filter(n => n >= 0);
   return { r, leads, cots, nuevos, ventas, perdidos, cotR, gest, activos, vencidos,
     valorVentas: ventas.reduce((s, l) => s + valorVenta(l), 0), valorCot: cotR.reduce((s, c) => s + (Number(c.total) || 0), 0),
     conversion: ventas.length + perdidos.length ? Math.round(ventas.length / (ventas.length + perdidos.length) * 100) : null,
@@ -108,8 +108,8 @@ function renderReportes() {
   const lunes = x => { const t = parseD(x); const dd = (t.getDay() + 6) % 7; t.setDate(t.getDate() - dd); return isoDe(t); };
   const sem = []; let s0 = lunes(hoyISO()); for (let i = 11; i >= 0; i--) sem.push(sumarDias(s0, -7 * i));
   const cnt = (lista, campo, k) => lista.filter(l => l[campo] && lunes(l[campo]) === k).length;
-  const maxT = Math.max(1, ...sem.map(k => cnt(d.leads, 'fechaContacto', k)));
-  $('r-tendencia').innerHTML = `<div class="rcols">${sem.map(k => { const n = cnt(d.leads, 'fechaContacto', k), v = d.leads.filter(l => GANADOS.includes(l.estado) && l.fechaVenta && lunes(l.fechaVenta) === k).length;
+  const maxT = Math.max(1, ...sem.map(k => cnt(d.leads, 'fechaLead', k)));
+  $('r-tendencia').innerHTML = `<div class="rcols">${sem.map(k => { const n = cnt(d.leads, 'fechaLead', k), v = d.leads.filter(l => GANADOS.includes(l.estado) && l.fechaVenta && lunes(l.fechaVenta) === k).length;
     return `<div class="rcol" title="Semana del ${fmtD(k)}: ${n} lead(s) nuevos · ${v} venta(s)"><span class="rcol-n">${n || ''}</span><span class="rcol-bar" style="height:${Math.round(n / maxT * 100)}%"></span><span class="rcol-l">${parseD(k).toLocaleDateString('es-CO', { day: '2-digit', month: 'short' })}</span><span class="rcol-v">${v ? '🏁' + v : ''}</span></div>`; }).join('')}</div>
     <div class="td-sub" style="margin-top:6px">Barras: leads nuevos por semana (fecha de contacto) · 🏁 ventas de la semana. Todas las semanas, sin aplicar el periodo.</div>`;
   $('btn-informe-correo').textContent = veEquipo() ? '✉️ Enviarme el informe de ayer' : '✉️ Enviarme mi agenda';
@@ -120,7 +120,7 @@ function exportarExcel() {
   if (typeof XLSX === 'undefined') { mostrarToast('No cargó la librería de Excel (revisa la conexión)', 'error'); return; }
   const d = datosReporte(), wb = XLSX.utils.book_new();
   const hoja = (filas, nombre, anchos) => { const ws = XLSX.utils.json_to_sheet(filas); if (anchos) ws['!cols'] = anchos.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, nombre); };
-  hoja(d.leads.map(l => ({ '# Lead': l.id, 'Fecha contacto': l.fechaContacto, 'Prospecto': l.prospecto, 'Teléfono': l.telefono, 'Correo': l.correo || '', 'Documento': l.documento || '', 'Ciudad': l.ciudad || '',
+  hoja(d.leads.map(l => ({ '# Lead': l.id, 'Fecha lead': l.fechaLead, 'Fecha contacto': l.fechaContacto || '', 'Prospecto': l.prospecto, 'Teléfono': l.telefono, 'Correo': l.correo || '', 'Documento': l.documento || '', 'Ciudad': l.ciudad || '',
     'Marca': l.marca, 'Referencia': l.referencia, 'Versión': l.version || '', 'Origen': l.origen || '', 'Estado': EST[l.estado].t, 'Fecha seguimiento': l.fechaSeguimiento || '', 'Hora': l.horaSeguimiento || '',
     'Comercial': nombreUsuario(l.comercial), 'Valor estimado': Number(l.valorEstimado) || 0, 'Forma de pago': l.formaPago || '', 'Retoma': l.retoma || '', 'Motivo pérdida': l.motivoPerdida || '',
     'Cotizaciones': cotizacionesDe(l.id).length, 'Gestiones': (l.seguimientos || []).length, 'Última gestión': (ultimaGestion(l) || {}).resultado || '', 'Fecha venta': l.fechaVenta || '', 'Valor venta': GANADOS.includes(l.estado) ? valorVenta(l) : '', 'Observaciones': l.observaciones || '' })),

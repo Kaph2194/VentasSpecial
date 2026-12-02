@@ -40,7 +40,17 @@ const ESTADOS = [
 const EST = {}; ESTADOS.forEach((e, i) => { EST[e.k] = Object.assign({ i }, e); });
 // "Prueba de manejo" ya no es un estado: los leads antiguos en ese estado se muestran como "Cita / visita"
 EST.prueba = Object.assign({}, EST.cita, { k: 'prueba', t: 'Prueba de manejo (anterior)' });
-const normalizarLead = l => { if (l && l.estado === 'prueba') l.estado = 'cita'; return l; };
+// fechaLead = día en que se creó o se subió el lead (en leads antiguos era la "fecha de contacto")
+const isoLocal = iso => { if (!iso) return ''; const d = new Date(iso); return isNaN(d) ? '' : `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
+const normalizarLead = l => {
+  if (!l) return l;
+  if (l.estado === 'prueba') l.estado = 'cita';
+  if (!l.fechaLead) { l.fechaLead = l.fechaContacto || isoLocal(l.creado); if (l.estado === 'nuevo') l.fechaContacto = ''; }
+  return l;
+};
+// El vehículo de interés es obligatorio desde "Contactado" o desde el inicio si es una visita en vitrina
+const esVitrina = o => /vitrina|showroom/i.test(String(o || ''));
+const exigeVehiculo = (estado, origen) => esVitrina(origen) || (estado !== 'nuevo' && estado !== 'perdido');
 // Un asesor solo avanza: volver a un estado anterior (o reabrir un perdido) lo hace supervisor, gerencia o admin, con justificación
 function esRetroceso(de, a) {
   if (!de || de === a || a === 'perdido') return false;
@@ -61,7 +71,7 @@ const FINALES = ['entregado', 'perdido'];
 const GANADOS = ['facturado', 'entregado'];
 const esActivo = l => !FINALES.includes(l.estado);
 const ORIGENES = ['Campaña', 'WhatsApp', 'Formulario', 'KOMMO', 'Instagram', 'Facebook', 'TikTok', 'Página web / Google', 'Llamada entrante', 'Vitrina / showroom',
-  'Referido', 'Cliente antiguo', 'Base de datos', 'Feria / evento', 'TuCarro / Marketplace', 'Correo electrónico', 'Otro'];
+  'Referido', 'Cliente antiguo', 'Base de datos', 'Feria / evento', 'TuCarro / Marketplace', 'Correo electrónico', 'Audience Network (Meta)', 'Otro'];
 // Principales ciudades de Colombia (capitales y municipios grandes); "Otra" permite escribir una distinta
 const CIUDADES = ['Bogotá D.C.', 'Medellín', 'Cali', 'Barranquilla', 'Cartagena', 'Bucaramanga', 'Cúcuta', 'Pereira', 'Santa Marta', 'Ibagué', 'Manizales', 'Villavicencio',
   'Pasto', 'Neiva', 'Armenia', 'Montería', 'Valledupar', 'Sincelejo', 'Popayán', 'Tunja', 'Riohacha', 'Yopal', 'Florencia', 'Quibdó', 'Arauca', 'Mocoa', 'Leticia',
@@ -167,9 +177,9 @@ async function api(accion, datos) {
 }
 
 // ===== PERFIL DEL USUARIO (registro y "Mi perfil") =====
-// Obligatorio: nombre, celular, cédula y ciudad (el correo ya viene del ingreso). Opcional: foto, dirección y contacto de emergencia.
+// El perfil solo pide nombre y celular (el correo ya viene del ingreso) y, opcional, la foto. No se pide cédula.
 const _fotos = {};
-const perfilIncompleto = u => !u || !u.telefono || !u.documento || !u.ciudad;
+const perfilIncompleto = u => !u || !u.telefono || !u.nombre;
 function iniciales(nombre) { return String(nombre || '?').trim().split(/\s+/).slice(0, 2).map(p => p[0] || '').join('').toUpperCase(); }
 function avatarHTML(u, tam) {
   tam = tam || 30;
@@ -185,23 +195,15 @@ function camposPerfil(px, d) {
     <div class="pf-grid">
       ${f('nombre', 'Nombre y apellido *', d.nombre, 'autocomplete="name" placeholder="Como aparecerá en las cotizaciones"')}
       ${f('telefono', 'Celular *', d.telefono, 'type="tel" autocomplete="tel" placeholder="300 123 4567"')}
-      ${f('documento', 'Cédula *', d.documento, 'inputmode="numeric" placeholder="Número de documento"')}
-      <div class="form-group"><label>Ciudad *</label>${htmlCiudad(px + '_ciudad', d.ciudad, true)}</div>
-      <div class="pf-ancho">${f('direccion', 'Dirección', d.direccion, 'autocomplete="street-address"')}</div>
-      ${f('contactoEmergencia', 'Contacto de emergencia', d.contactoEmergencia, 'placeholder="Nombre y parentesco"')}
-      ${f('telEmergencia', 'Teléfono de emergencia', d.telEmergencia, 'type="tel"')}
     </div>`;
 }
 function leerPerfil(px) {
   const v = id => (($(px + '_' + id) || {}).value || '').trim();
-  return { nombre: v('nombre').replace(/\s+/g, ' '), telefono: v('telefono'), documento: v('documento'), ciudad: v('ciudad'), direccion: v('direccion'),
-    contactoEmergencia: v('contactoEmergencia'), telEmergencia: v('telEmergencia'), foto: _fotos[px] || '' };
+  return { nombre: v('nombre').replace(/\s+/g, ' '), telefono: v('telefono'), foto: _fotos[px] || '' };
 }
 function validarPerfil(d) {
   if (d.nombre.split(' ').length < 2 || d.nombre.length < 5) return 'Escribe tu nombre y apellido';
   if (d.telefono.replace(/\D/g, '').length < 7) return 'Escribe tu número de celular';
-  if (d.documento.replace(/\W/g, '').length < 5) return 'Escribe tu número de cédula';
-  if (d.ciudad.length < 3) return 'Escribe tu ciudad';
   return null;
 }
 // Recorta la foto en cuadrado y la reduce a 192 px (queda de ~15 KB)
@@ -491,7 +493,7 @@ function renderUsuarios() {
   $('us-nuevos').classList.toggle('hidden', !nuevos.length);
   $('tbodyUsuarios').innerHTML = S.usuarios.slice().sort((a, b) => (b.activo - a.activo) || (orden[a.rol] - orden[b.rol]) || a.nombre.localeCompare(b.nombre)).map(u => {
     const mios = S.leads.filter(l => l.comercial === u.correo), equipo = S.usuarios.filter(x => x.supervisor === u.correo);
-    return `<tr class="${u.activo ? '' : 'fila-inactiva'} ${esRegistroNuevo(u) ? 'fila-nuevo' : ''}"><td><div class="us-nombre">${avatarHTML(u, 34)}<div><b>${esc(u.nombre)}</b>${esRegistroNuevo(u) ? ' <span class="st st-cotizado">Nuevo</span>' : ''}<div class="td-sub">${[u.ciudad, u.documento ? 'CC ' + u.documento : '', u.creado ? 'desde ' + fmtD(String(u.creado).slice(0, 10)) : '', u.origen === 'Google' ? 'con Google' : '', u.tieneClave ? '🔑 con contraseña' : ''].filter(Boolean).map(esc).join(' · ')}${perfilIncompleto(u) ? ' · <span class="txt-r">perfil incompleto</span>' : ''}</div></div></div></td><td>${esc(u.correo)}</td><td><span class="st ${ROL_CLS[u.rol]}">${ROLES[u.rol]}</span></td>
+    return `<tr class="${u.activo ? '' : 'fila-inactiva'} ${esRegistroNuevo(u) ? 'fila-nuevo' : ''}"><td><div class="us-nombre">${avatarHTML(u, 34)}<div><b>${esc(u.nombre)}</b>${esRegistroNuevo(u) ? ' <span class="st st-cotizado">Nuevo</span>' : ''}<div class="td-sub">${[u.telefono, u.creado ? 'desde ' + fmtD(String(u.creado).slice(0, 10)) : '', u.origen === 'Google' ? 'con Google' : '', u.tieneClave ? '🔑 con contraseña' : ''].filter(Boolean).map(esc).join(' · ')}${perfilIncompleto(u) ? ' · <span class="txt-r">perfil incompleto</span>' : ''}</div></div></div></td><td>${esc(u.correo)}</td><td><span class="st ${ROL_CLS[u.rol]}">${ROLES[u.rol]}</span></td>
       <td>${u.rol === 'supervisor' ? `<span class="td-sub2">Equipo: ${equipo.length ? equipo.map(x => esc(x.nombre)).join(', ') : '<i>sin asignar</i>'}</span>` : u.rol === 'comercial' ? (u.supervisor ? esc(nombreUsuario(u.supervisor)) : '<span class="cell-n">Sin supervisor</span>') : '<span class="cell-n">Ve todo</span>'}</td>
       <td>${esc(u.telefono || '—')}</td><td>${esc(u.cargo || '—')}</td><td>${u.activo ? '<span class="txt-g">Activo</span>' : '<span class="txt-r">Inactivo</span>'}</td>
       <td style="text-align:center">${mios.filter(esActivo).length}</td><td class="td-acc">${u.rol === 'admin' && rolActual() !== 'admin' ? '' : `<button class="btn-notif" onclick="abrirUsuario('${esc(u.correo)}')">✏️ Editar</button>`}</td></tr>`;
@@ -513,8 +515,7 @@ function abrirUsuario(correo) {
       <div class="form-group"><label>${u.tieneClave ? 'Nueva contraseña' : 'Contraseña (opcional)'}</label><input type="password" id="us_clave" autocomplete="new-password" placeholder="${u.tieneClave ? 'Vacía = no cambiarla' : 'Mín. 8, con letras y números'}"/>${u.tieneClave ? '<label class="chk-inline"><input type="checkbox" id="us_quitar"/> Quitar la contraseña</label>' : ''}</div>
       <div class="form-group"><label>Estado</label><select id="us_activo"><option value="1">Activo</option><option value="0" ${u.activo ? '' : 'selected'}>Inactivo (no puede ingresar)</option></select></div>
     </div>
-    ${correo ? `<div class="us-datos">${avatarHTML(u, 48)}<div><b>Datos de contacto</b><div>${[u.ciudad, u.direccion].filter(Boolean).map(esc).join(' · ') || '<span class="cell-n">Sin ciudad / dirección</span>'}</div>
-      <div>${u.documento ? 'Cédula ' + esc(u.documento) : '<span class="txt-r">Sin cédula</span>'}${u.contactoEmergencia || u.telEmergencia ? ' · Emergencia: ' + esc([u.contactoEmergencia, u.telEmergencia].filter(Boolean).join(' ')) : ''}</div>
+    ${correo ? `<div class="us-datos">${avatarHTML(u, 48)}<div><b>Datos de contacto</b><div>${u.telefono ? '📱 ' + esc(u.telefono) : '<span class="txt-r">Sin celular</span>'}</div>
       <div class="td-sub">Registro: ${esc(u.origen || 'manual')}${u.creado ? ' · ' + fmtD(String(u.creado).slice(0, 10)) : ''}. Cada persona actualiza estos datos en "Mi perfil".</div></div></div>` : ''}
     <p class="nota-cal">Cada persona entra con este correo: con su cuenta de Google, con un código de 6 dígitos que le llega a ese buzón o, si le asignas una, con <b>contraseña</b> (se guarda cifrada; cada uno puede cambiarla en Mi perfil). Los comerciales se asignan a un <b>supervisor</b>, que verá los leads, la agenda y las estadísticas de su equipo.${sups.length ? '' : ' Aún no hay usuarios con perfil Supervisor: créalos primero para poder asignarles comerciales.'}</p>`,
     `<button class="btn btn-primary-dark" onclick="guardarUsuario(this)">💾 Guardar</button>`, 'modal-md');

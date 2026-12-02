@@ -23,8 +23,8 @@ function filtrarLeads(ignorarEstado) {
     if (com && l.comercial !== com) return false;
     if (marca && l.marca !== marca) return false;
     if (origen && l.origen !== origen) return false;
-    if (desde && String(l.fechaContacto) < desde) return false;
-    if (hasta && String(l.fechaContacto) > hasta) return false;
+    if (desde && String(l.fechaLead) < desde) return false;
+    if (hasta && String(l.fechaLead) > hasta) return false;
     if (seg) {
       const d = l.fechaSeguimiento ? diasR(l.fechaSeguimiento) : null;
       if (!esActivo(l)) return false;
@@ -38,7 +38,7 @@ function filtrarLeads(ignorarEstado) {
     return true;
   });
 }
-function ordenarLeads(campo) { leadsOrden = leadsOrden.campo === campo ? { campo, dir: -leadsOrden.dir } : { campo, dir: ['fechaContacto', 'id'].includes(campo) ? -1 : 1 }; renderTablaLeads(); }
+function ordenarLeads(campo) { leadsOrden = leadsOrden.campo === campo ? { campo, dir: -leadsOrden.dir } : { campo, dir: ['fechaLead', 'id'].includes(campo) ? -1 : 1 }; renderTablaLeads(); }
 function valorOrden(l, c) {
   if (c === 'fechaSeguimiento') return esActivo(l) ? (l.fechaSeguimiento ? l.fechaSeguimiento + (l.horaSeguimiento || '') : '9999') : 'zzzz';
   if (c === 'estado') return EST[l.estado].i;
@@ -59,7 +59,7 @@ function renderLeads() {
   const sin = act.filter(l => !l.fechaSeguimiento).length;
   const mes = hoyISO().slice(0, 7);
   $('k-activos').textContent = act.length;
-  $('k-activos-sub').textContent = `${mios.filter(l => String(l.fechaContacto).slice(0, 7) === mes).length} nuevos este mes`;
+  $('k-activos-sub').textContent = `${mios.filter(l => String(l.fechaLead).slice(0, 7) === mes).length} nuevos este mes`;
   $('k-hoy').textContent = hoy; $('k-venc').textContent = venc; $('k-sin').textContent = sin;
   $('k-ventas').textContent = mios.filter(l => GANADOS.includes(l.estado) && String(l.fechaVenta || '').slice(0, 7) === mes).length;
   // chips del embudo (cuentan con los demás filtros aplicados)
@@ -90,7 +90,7 @@ function renderTablaLeads() {
       <td class="td-id"><a href="#lead=${esc(l.id)}" onclick="event.preventDefault();abrirFicha('${esc(l.id)}')">${esc(l.id)}</a></td>
       <td class="td-nombre" onclick="abrirFicha('${esc(l.id)}')" title="${esc(l.prospecto)}">${esc(l.prospecto)}<div class="td-sub">${esc([l.ciudad, l.origen].filter(Boolean).join(' · '))}</div></td>
       <td class="td-contacto"><a href="${linkWa(l.telefono)}" target="_blank" rel="noopener" title="WhatsApp">${esc(l.telefono)}</a>${l.correo ? `<div class="td-sub">${esc(l.correo)}</div>` : ''}</td>
-      <td>${fmtD(l.fechaContacto)}</td>
+      <td>${fmtD(l.fechaLead)}<div class="td-sub">${l.fechaContacto ? 'Contacto ' + fmtD(l.fechaContacto) : 'Sin contactar'}</div></td>
       <td>${badgeSeguimiento(l)}</td>
       <td><b>${esc(l.marca || '—')}</b></td>
       <td class="td-ref" title="${esc([l.referencia, l.version].filter(Boolean).join(' '))}">${esc(l.referencia || '—')}${l.version ? `<div class="td-sub">${esc(l.version)}</div>` : ''}</td>
@@ -144,8 +144,14 @@ function pedirCambioEstado(id, nuevo) {
   // la venta pide el cierre: valor real, valor neto, membresía, meses de administración y documentos
   if ((!atras || !l.venta) && (nuevo === 'facturado' || (nuevo === 'entregado' && (!l.venta || docsFaltantes(l.venta).length)))) { abrirCierreVenta(id, nuevo); return; }
   const e = EST[nuevo], fin = FINALES.includes(nuevo);
+  const pideVeh = exigeVehiculo(nuevo, l.origen) && !(l.marca && l.referencia);
   abrirModal(`Cambiar estado — ${esc(l.id)} · ${esc(l.prospecto)}`, `
     <div class="cambio-est">${badgeEstado(l.estado)} <span>${atras ? '↩' : '→'}</span> ${badgeEstado(nuevo)}</div>
+    ${l.estado === 'nuevo' && nuevo !== 'nuevo' && nuevo !== 'perdido' && !l.fechaContacto ? `<p class="nota-cal">📅 Se registra hoy (${fmtD(hoyISO())}) como fecha de contacto.</p>` : ''}
+    ${pideVeh ? `<div class="form-sect" style="margin-top:12px">Vehículo de interés *</div><div class="form-grid">
+      <div class="form-group"><label>Marca *</label><input id="ce_marca" list="dl-marcas" value="${esc(l.marca || '')}" oninput="actualizarDlReferencias('ce_marca','dl-refs')" placeholder="Ej: Mazda"/></div>
+      <div class="form-group"><label>Referencia *</label><input id="ce_ref" list="dl-refs" value="${esc(l.referencia || '')}" placeholder="Ej: CX-30"/></div>
+      <div class="form-group"><label>Versión / año</label><input id="ce_version" value="${esc(l.version || '')}"/></div></div>` : ''}
     ${atras ? `<div class="aviso-retroceso">↩ <b>${l.estado === 'perdido' ? 'Reabrir un lead perdido' : 'Volver a un estado anterior'}</b>: queda registrado en el historial con tu nombre y la justificación.</div>
       <div class="form-group" style="margin-top:12px"><label>Justificación *</label><textarea id="ce_just" rows="2" placeholder="Ej: el banco negó el crédito y el cliente volvió a negociar otra referencia"></textarea></div>` : ''}
     ${nuevo === 'perdido' ? `<div class="form-group" style="margin-top:14px"><label>Motivo de pérdida *</label><select id="ce_motivo"><option value="">— Selecciona —</option>${MOTIVOS_PERDIDA.map(m => `<option ${l.motivoPerdida === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>` : ''}
@@ -164,6 +170,10 @@ async function confirmarCambioEstado(id, nuevo, btn) {
   const atras = esRetroceso(orig.estado, nuevo), just = (($('ce_just') || {}).value || '').trim();
   if (atras && just.length < 10) { mostrarToast('Escribe la justificación (mínimo 10 caracteres)', 'error'); return; }
   if (atras) l.justificacionRetroceso = just;
+  if ($('ce_marca')) {
+    l.marca = $('ce_marca').value.trim(); l.referencia = $('ce_ref').value.trim(); l.version = $('ce_version').value.trim() || l.version || '';
+    if (!l.marca || !l.referencia) { mostrarToast('Indica la marca y la referencia del vehículo de interés', 'error'); ($('ce_marca').value ? $('ce_ref') : $('ce_marca')).focus(); return; }
+  }
   if ($('ce_fecha')) { l.fechaSeguimiento = $('ce_fecha').value || ''; l.horaSeguimiento = $('ce_hora').value || ''; }
   l.historial = (l.historial || []).concat([{ id: uid('H'), fecha: ahoraISO(), de: l.estado, a: nuevo, nota: (atras ? '↩ Retroceso autorizado: ' + just + (nota.trim() ? ' · ' : '') : '') + nota.trim() + (nuevo === 'perdido' ? (nota.trim() ? ' · ' : '') + 'Motivo: ' + l.motivoPerdida : ''), usuario: S.usuario.correo }]);
   l.estado = nuevo;
@@ -177,7 +187,7 @@ function sugerirSiguiente(id) { setTimeout(() => mostrarToast('🎉 ¡Venta fact
 // ===== FORMULARIO NUEVO / EDITAR LEAD =====
 function abrirFormLead(id) {
   const l = id ? JSON.parse(JSON.stringify(S.leads.find(x => x.id === id))) : {
-    fechaContacto: hoyISO(), estado: 'nuevo', origen: '', formaPago: 'Por definir', fechaSeguimiento: sumarDias(hoyISO(), 1), horaSeguimiento: '09:00', comercial: S.usuario.correo };
+    estado: 'nuevo', origen: '', formaPago: 'Por definir', fechaSeguimiento: sumarDias(hoyISO(), 1), horaSeguimiento: '09:00', comercial: S.usuario.correo };
   const coms = asignables().concat(S.usuarios.filter(u => u.correo === l.comercial && !asignables().includes(u)));
   abrirModal(id ? `Editar lead ${esc(l.id)}` : 'Nuevo lead', `
     <input type="hidden" id="lf_id" value="${esc(l.id || '')}"/>
@@ -189,13 +199,13 @@ function abrirFormLead(id) {
       <div class="form-group"><label>Correo</label><input id="lf_correo" type="email" value="${esc(l.correo || '')}"/></div>
       <div class="form-group"><label>Cédula / NIT</label><input id="lf_doc" value="${esc(l.documento || '')}"/></div>
       <div class="form-group"><label>Ciudad</label>${htmlCiudad('lf_ciudad', l.ciudad)}</div>
-      <div class="form-group"><label>Fecha de contacto *</label><input id="lf_fcontacto" type="date" value="${esc(l.fechaContacto || hoyISO())}"/></div>
-      <div class="form-group"><label>Origen del lead</label><select id="lf_origen"><option value="">— Selecciona —</option>${(l.origen && !ORIGENES.includes(l.origen) ? [l.origen] : []).concat(ORIGENES).map(o => `<option ${l.origen === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>
+      <div class="form-group"><label>Fechas</label><div class="fechas-auto">Lead: <b>${fmtD(l.fechaLead || hoyISO())}</b><br>Contacto: <b>${l.fechaContacto ? fmtD(l.fechaContacto) : 'al pasar a Contactado'}</b></div></div>
+      <div class="form-group"><label>Origen del lead</label><select id="lf_origen" onchange="marcarVehiculoObligatorio()"><option value="">— Selecciona —</option>${(l.origen && !ORIGENES.includes(l.origen) ? [l.origen] : []).concat(ORIGENES).map(o => `<option ${l.origen === o ? 'selected' : ''}>${esc(o)}</option>`).join('')}</select></div>
     </div>
-    <div class="form-sect">Vehículo de interés</div>
+    <div class="form-sect">Vehículo de interés <span class="td-sub" id="lf_veh_nota"></span></div>
     <div class="form-grid form-grid-3">
-      <div class="form-group"><label>Marca del vehículo *</label><input id="lf_marca" list="dl-marcas" value="${esc(l.marca || '')}" oninput="actualizarDlReferencias('lf_marca','dl-refs')" placeholder="Ej: Mazda"/></div>
-      <div class="form-group"><label>Referencia del vehículo *</label><input id="lf_ref" list="dl-refs" value="${esc(l.referencia || '')}" placeholder="Ej: CX-30"/></div>
+      <div class="form-group"><label>Marca del vehículo <span class="req-veh">*</span></label><input id="lf_marca" list="dl-marcas" value="${esc(l.marca || '')}" oninput="actualizarDlReferencias('lf_marca','dl-refs')" placeholder="Ej: Mazda"/></div>
+      <div class="form-group"><label>Referencia del vehículo <span class="req-veh">*</span></label><input id="lf_ref" list="dl-refs" value="${esc(l.referencia || '')}" placeholder="Ej: CX-30"/></div>
       <div class="form-group"><label>Versión / año modelo</label><input id="lf_version" value="${esc(l.version || '')}" placeholder="Ej: Grand Touring 2026"/></div>
       <div class="form-group"><label>Valor estimado (COP)</label><input id="lf_valor" type="number" min="0" step="100000" value="${esc(l.valorEstimado || '')}"/></div>
       <div class="form-group"><label>Forma de pago</label><select id="lf_pago">${FORMAS_PAGO.map(f => `<option ${l.formaPago === f ? 'selected' : ''}>${esc(f)}</option>`).join('')}</select></div>
@@ -203,7 +213,7 @@ function abrirFormLead(id) {
     </div>
     <div class="form-sect">Seguimiento</div>
     <div class="form-grid form-grid-3">
-      <div class="form-group"><label>Estado</label><select id="lf_estado" ${id ? 'disabled title="Cámbialo desde la ficha o la tabla para que quede en el historial"' : ''}>${ESTADOS.filter(e => !FINALES.includes(e.k) || l.estado === e.k).map(e => `<option value="${e.k}" ${e.k === l.estado ? 'selected' : ''}>${esc(e.t)}</option>`).join('')}</select></div>
+      <div class="form-group"><label>Estado</label><select id="lf_estado" onchange="marcarVehiculoObligatorio()" ${id ? 'disabled title="Cámbialo desde la ficha o la tabla para que quede en el historial"' : ''}>${ESTADOS.filter(e => !FINALES.includes(e.k) || l.estado === e.k).map(e => `<option value="${e.k}" ${e.k === l.estado ? 'selected' : ''}>${esc(e.t)}</option>`).join('')}</select></div>
       <div class="form-group"><label>Fecha de seguimiento ${esActivo(l) ? '*' : ''}</label><input id="lf_fseg" type="date" value="${esc(l.fechaSeguimiento || '')}"/></div>
       <div class="form-group"><label>Hora (opcional)</label><input id="lf_hseg" type="time" value="${esc(l.horaSeguimiento || '')}"/></div>
       ${esAdmin() ? `<div class="form-group"><label>Comercial asignado</label><select id="lf_comercial">${coms.map(u => `<option value="${esc(u.correo)}" ${u.correo === l.comercial ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select></div>` : ''}
@@ -211,8 +221,13 @@ function abrirFormLead(id) {
     <div class="form-group" style="margin-top:12px"><label>Observaciones</label><textarea id="lf_obs" rows="2" placeholder="Necesidad, color preferido, presupuesto, quién decide la compra…">${esc(l.observaciones || '')}</textarea></div>
     <p class="nota-cal">📅 La fecha de seguimiento se agenda en ${veEquipo() ? 'el calendario del comercial asignado' : 'tu calendario'} (invitación a ${esc(esAdmin() ? 'su' : 'tu')} correo) con recordatorio.${MODO_DEMO ? ' <b>En modo demo</b> usa el botón 📅 de la agenda para agregarlo.' : ''}</p>`,
     `<button class="btn btn-primary-dark" onclick="guardarFormLead(this)">💾 ${id ? 'Guardar cambios' : 'Crear lead'}</button>`);
-  actualizarDlReferencias('lf_marca', 'dl-refs');
+  actualizarDlReferencias('lf_marca', 'dl-refs'); marcarVehiculoObligatorio();
   if (!id) setTimeout(() => { const ae = document.activeElement; if (!ae || !ae.closest('#modal') || ae.tagName === 'BUTTON') $('lf_numero').focus(); }, 60);
+}
+function marcarVehiculoObligatorio() {
+  const req = exigeVehiculo(($('lf_estado') || {}).value || 'nuevo', ($('lf_origen') || {}).value);
+  document.querySelectorAll('.req-veh').forEach(x => x.classList.toggle('hidden', !req));
+  if ($('lf_veh_nota')) $('lf_veh_nota').textContent = req ? '' : '(opcional mientras está en Nuevo; obligatorio al pasar a Contactado o si es visita en vitrina)';
 }
 function actualizarDlReferencias(inputId, dlId) { const m = ($(inputId) || {}).value || ''; $(dlId).innerHTML = referenciasDe(m).map(r => `<option value="${esc(r)}">`).join(''); }
 async function guardarFormLead(btn) {
@@ -220,7 +235,7 @@ async function guardarFormLead(btn) {
   const l = previo ? JSON.parse(JSON.stringify(previo)) : { historial: [], seguimientos: [] };
   const v = k => ($(k) || {}).value !== undefined ? $(k).value.trim() : '';
   Object.assign(l, { prospecto: v('lf_prospecto'), telefono: v('lf_tel'), correo: v('lf_correo').toLowerCase(), documento: v('lf_doc'), ciudad: v('lf_ciudad'),
-    fechaContacto: v('lf_fcontacto'), origen: v('lf_origen'), marca: v('lf_marca'), referencia: v('lf_ref'), version: v('lf_version'),
+    origen: v('lf_origen'), marca: v('lf_marca'), referencia: v('lf_ref'), version: v('lf_version'),
     valorEstimado: Number(v('lf_valor')) || 0, formaPago: v('lf_pago'), retoma: v('lf_retoma'), fechaSeguimiento: v('lf_fseg'), horaSeguimiento: v('lf_hseg'), observaciones: v('lf_obs') });
   if (!previo) {
     l.estado = v('lf_estado') || 'nuevo';
@@ -233,7 +248,7 @@ async function guardarFormLead(btn) {
     l.id = num; l.nuevo = true;
   }
   if ($('lf_comercial')) l.comercial = $('lf_comercial').value; else if (!previo) l.comercial = S.usuario.correo;
-  const falta = [['prospecto', 'el nombre del prospecto'], ['telefono', 'el teléfono'], ['fechaContacto', 'la fecha de contacto'], ['marca', 'la marca'], ['referencia', 'la referencia']].find(([k]) => !l[k]);
+  const falta = [['prospecto', 'el nombre del prospecto'], ['telefono', 'el teléfono']].concat(exigeVehiculo(l.estado, l.origen) ? [['marca', 'la marca del vehículo'], ['referencia', 'la referencia del vehículo']] : []).find(([k]) => !l[k]);
   if (falta) { mostrarToast(`Falta ${falta[1]}`, 'error'); return; }
   if (String(l.telefono).replace(/\D/g, '').length < 7) { mostrarToast('Revisa el teléfono', 'error'); return; }
   if (l.correo && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(l.correo)) { mostrarToast('Revisa el correo del prospecto', 'error'); return; }
@@ -268,7 +283,7 @@ function abrirFicha(id, foco) {
           ${l.correo ? `<a class="btn btn-sm btn-outline-dark" href="mailto:${esc(l.correo)}">✉️ ${esc(l.correo)}</a>` : ''}</div>
         <div class="ficha-grid">
           <div><label>Vehículo</label><b>${esc([l.marca, l.referencia].filter(Boolean).join(' ') || '—')}</b>${l.version ? `<small>${esc(l.version)}</small>` : ''}</div>
-          <div><label>Fecha de contacto</label><b>${fmtD(l.fechaContacto)}</b><small>${esc(l.origen || 'Origen sin definir')}</small></div>
+          <div><label>Fecha del lead</label><b>${fmtD(l.fechaLead)}</b><small>${esc(l.origen || 'Origen sin definir')} · ${l.fechaContacto ? 'Contactado ' + fmtD(l.fechaContacto) : 'sin contactar'}</small></div>
           <div><label>Próximo seguimiento</label><b>${badgeSeguimiento(l)}</b></div>
           <div><label>Comercial</label><b>${esc(nombreUsuario(l.comercial))}</b><small>${esc(l.comercial)}</small></div>
           <div><label>Forma de pago</label><b>${esc(l.formaPago || '—')}</b>${l.retoma ? `<small>Retoma: ${esc(l.retoma)}</small>` : ''}</div>
@@ -375,5 +390,89 @@ async function enviarAgendaCorreo(btn) {
   await conEspera(btn, async () => {
     try { const r = await api('enviarInforme'); mostrarToast(r.tipo === 'informe' ? `Informe de gestiones (${fmtD(r.desde)}${r.hasta !== r.desde ? ' a ' + fmtD(r.hasta) : ''}: ${r.gestiones}) enviado a ${r.para}` : `Agenda enviada a ${r.para} (${r.pendientes} pendientes)`, 'success'); }
     catch (e) { mostrarToast(e.message, 'error'); }
+  });
+}
+
+// ===== CARGA DE LA BASE DIARIA (Excel/CSV de Meta, KOMMO…) =====
+// Crea los leads en "Nuevo" con fecha del lead = hoy. El vehículo es opcional hasta pasar a Contactado.
+let _carga = null;
+const ORIGEN_PLATAFORMA = { fb: 'Facebook', facebook: 'Facebook', messenger: 'Facebook', ig: 'Instagram', instagram: 'Instagram',
+  an: 'Audience Network (Meta)', wa: 'WhatsApp', whatsapp: 'WhatsApp', tt: 'TikTok', tiktok: 'TikTok', web: 'Página web / Google', google: 'Página web / Google', kommo: 'KOMMO' };
+function abrirCargaBase() {
+  _carga = null;
+  const coms = asignables();
+  abrirModal('⬆ Cargar base de leads', `
+    <p class="td-sub" style="margin-top:0">Sube el archivo diario (Excel o CSV). Cada fila se crea como lead en <b>Nuevo</b>, con fecha del lead de hoy. Se reconocen las columnas
+      <code>full_name</code>, <code>phone_number</code>, <code>email</code>, <code>city</code>, <code>platform</code> (fb = Facebook, ig = Instagram, an = Audience Network)
+      y las preguntas del formulario, que quedan en las observaciones. El vehículo de interés se pide al pasar a <b>Contactado</b>.</p>
+    <div class="form-grid">
+      <div class="form-group"><label>Archivo *</label><input type="file" id="cb_archivo" accept=".xlsx,.xls,.csv" onchange="leerBaseLeads(this)"/></div>
+      ${veEquipo() ? `<div class="form-group"><label>Asignar a</label><select id="cb_comercial">${coms.map(u => `<option value="${esc(u.correo)}" ${u.correo === S.usuario.correo ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select></div>` : ''}
+    </div>
+    <div id="cb_prev"></div>`,
+    `<button class="btn btn-primary-dark" id="cb_btn" disabled onclick="confirmarCargaBase(this)">Crear leads</button>`, 'modal-lg');
+}
+const limpiarCelda = v => String(v == null ? '' : v).replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+const siNo = v => { const t = normTxt(limpiarCelda(v)); return t === 'si' ? 'Sí' : t === 'no' ? 'No' : limpiarCelda(v); };
+const nombrePropio = n => limpiarCelda(n).toLowerCase().replace(/(^|\s)(\S)/g, (m, a, b) => a + b.toUpperCase()).replace(/\s(De|Del|La|Las|Los|Y)(?=\s)/g, m => m.toLowerCase());
+function telefonoBase(t) { let d = String(t || '').replace(/\D/g, ''); if (d.length === 12 && d.startsWith('57')) d = d.slice(2); return d.length === 10 ? `${d.slice(0, 3)} ${d.slice(3, 6)} ${d.slice(6)}` : d; }
+function ciudadBase(c) {
+  const t = normTxt(limpiarCelda(c)); if (!t) return '';
+  const hit = CIUDADES.find(x => normTxt(x) === t) || ALIAS_CIUDAD[t] || Object.entries(ALIAS_CIUDAD).find(([k]) => normTxt(k) === t)?.[1];
+  return hit || nombrePropio(c);
+}
+function origenBase(p) { const t = normTxt(p); return ORIGEN_PLATAFORMA[t] || ORIGENES.find(o => normTxt(o) === t) || (t ? nombrePropio(p) : 'Formulario'); }
+async function leerBaseLeads(input) {
+  const f = input.files[0]; if (!f) return;
+  if (typeof XLSX === 'undefined') { mostrarToast('No cargó la librería de Excel (revisa la conexión)', 'error'); return; }
+  try {
+    const wb = XLSX.read(await f.arrayBuffer(), { type: 'array' });
+    const filas = XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]], { header: 1, defval: '', raw: false }).filter(r => r.some(x => String(x).trim()));
+    if (filas.length < 2) throw new Error('El archivo no tiene filas de datos');
+    const enc = filas[0].map(h => normTxt(h));
+    const col = (...nombres) => enc.findIndex(h => nombres.some(n => h === n || h.replace(/[\s_]+/g, '') === n.replace(/[\s_]+/g, '')));
+    const c = { nombre: col('full_name', 'nombre', 'nombre completo', 'prospecto', 'name', 'cliente'), tel: col('phone_number', 'phone', 'telefono', 'celular', 'whatsapp', 'movil'),
+      correo: col('email', 'correo', 'correo electronico', 'e-mail'), ciudad: col('city', 'ciudad'), origen: col('platform', 'plataforma', 'origen', 'fuente', 'source'),
+      form: col('form_name', 'formulario'), marca: col('marca'), ref: col('referencia', 'vehiculo', 'modelo') };
+    if (c.nombre < 0 || c.tel < 0) throw new Error('No encontré las columnas de nombre (full_name) y teléfono (phone_number)');
+    const preguntas = enc.map((h, i) => ({ h: limpiarCelda(filas[0][i]).replace(/^¿/, '').replace(/\?.*$/, '?'), i, k: /reporte|centrales/.test(h) ? 'reporteNegativo' : /ingreso/.test(h) ? 'ingresos' : /cuota/.test(h) ? 'cuotaInicial' : '' }))
+      .filter(p => /^¿|\?/.test(String(filas[0][p.i])));
+    const vistos = {};
+    const leads = filas.slice(1).map((r, n) => {
+      const g = i => i >= 0 ? r[i] : '';
+      const telefono = telefonoBase(g(c.tel)), calificacion = {}, obs = [];
+      if (c.form >= 0 && g(c.form)) { calificacion.formulario = limpiarCelda(g(c.form)); obs.push('Formulario: ' + calificacion.formulario); }
+      preguntas.forEach(p => { const v = siNo(r[p.i]); if (!v) return; if (p.k) calificacion[p.k] = v; obs.push(`${p.h.charAt(0).toUpperCase() + p.h.slice(1)} ${v}`); });
+      const l = { fila: n + 2, prospecto: nombrePropio(g(c.nombre)), telefono, correo: limpiarCelda(g(c.correo)).toLowerCase(), ciudad: ciudadBase(g(c.ciudad)),
+        origen: origenBase(g(c.origen)), marca: limpiarCelda(g(c.marca)), referencia: limpiarCelda(g(c.ref)), observaciones: obs.join(' · '), calificacion, archivo: f.name };
+      const k = telWa(telefono), dup = S.leads.find(x => telWa(x.telefono) === k);
+      l.problema = !l.prospecto ? 'Sin nombre' : String(telefono).replace(/\D/g, '').length < 7 ? 'Teléfono inválido' : dup ? `Ya existe: ${dup.id} (${nombreUsuario(dup.comercial)})` : vistos[k] ? 'Repetido en el archivo' : '';
+      vistos[k] = true;
+      return l;
+    });
+    _carga = leads;
+    const ok = leads.filter(l => !l.problema);
+    $('cb_prev').innerHTML = `<div class="cb-resumen"><b>${leads.length}</b> fila(s) · <span class="txt-v"><b>${ok.length}</b> se crearán en Nuevo</span>${leads.length - ok.length ? ` · <span class="txt-r"><b>${leads.length - ok.length}</b> se omitirán</span>` : ''}</div>
+      <div class="table-wrapper cb-tabla"><table><thead><tr><th>Fila</th><th>Prospecto</th><th>Teléfono</th><th>Ciudad</th><th>Origen</th><th>Calificación</th><th></th></tr></thead><tbody>
+      ${leads.map(l => `<tr class="${l.problema ? 'fila-perdido' : ''}"><td>${l.fila}</td><td><b>${esc(l.prospecto || '—')}</b><div class="td-sub">${esc(l.correo)}</div></td><td>${esc(l.telefono)}</td><td>${esc(l.ciudad)}</td><td>${esc(l.origen)}</td>
+        <td class="td-sub">${esc([l.calificacion.reporteNegativo ? 'Reporte negativo: ' + l.calificacion.reporteNegativo : '', l.calificacion.ingresos ? 'Ingresos: ' + l.calificacion.ingresos : '', l.calificacion.cuotaInicial ? 'Cuota inicial: ' + l.calificacion.cuotaInicial : ''].filter(Boolean).join(' · '))}</td>
+        <td>${l.problema ? `<span class="txt-r">${esc(l.problema)}</span>` : '<span class="txt-v">✓ Nuevo</span>'}</td></tr>`).join('')}
+      </tbody></table></div>`;
+    $('cb_btn').disabled = !ok.length; $('cb_btn').textContent = ok.length ? `Crear ${ok.length} lead(s) en Nuevo` : 'Nada para crear';
+  } catch (e) { _carga = null; $('cb_prev').innerHTML = `<p class="txt-r">${esc(e.message)}</p>`; $('cb_btn').disabled = true; }
+}
+async function confirmarCargaBase(btn) {
+  const filas = (_carga || []).filter(l => !l.problema).map(({ problema, ...l }) => l);
+  if (!filas.length) return;
+  const comercial = ($('cb_comercial') || {}).value || S.usuario.correo;
+  await conEspera(btn, async () => {
+    try {
+      const r = await api('importarLeads', { leads: filas, comercial });
+      await sincronizar(true);
+      cerrarModal();
+      mostrarToast(`✅ ${r.creados.length} lead(s) creados en Nuevo para ${nombreUsuario(r.comercial)}${r.omitidos.length ? ` · ${r.omitidos.length} omitido(s)` : ''}`, 'success');
+      if (r.omitidos.length) console.warn('Filas omitidas', r.omitidos);
+      leadsModo = 'tablero'; if (typeof irAVista === 'function') irAVista('leads'); else renderLeads();
+    } catch (e) { mostrarToast(e.message, 'error'); }
   });
 }
