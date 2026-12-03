@@ -551,3 +551,11 @@ button.user-chip:hover{background:rgba(255,255,255,.12)}
 .cb-tabla td,.cb-tabla th{padding:6px 8px}
 .fechas-auto{font-size:12px;line-height:1.6;padding:6px 10px;border:1px dashed var(--g200);border-radius:8px;background:#fafbfe}
 .cb-tabla td{white-space:normal;vertical-align:top}
+
+/* Estado Descartado (no califica) */
+.st-descartado{background:#f3f4f6;color:#4b5563;border-color:#d1d5db}
+.txt-desc{color:#4b5563}
+.paso-descartado{padding:4px 10px;color:#4b5563;border-color:#d1d5db}.paso-descartado.actual{background:#4b5563;border-color:#4b5563;color:#fff}
+.kb-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
+.kb-stack .kb-col{min-height:0}
+.fila-desc td .st{opacity:.9}

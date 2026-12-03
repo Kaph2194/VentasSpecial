@@ -93,7 +93,7 @@
         <div class="filtros-bar filtros-bar-in">
           <input type="text" id="lBuscar" placeholder="🔍 # lead, prospecto, teléfono, vehículo…" oninput="renderLeads()" class="input-search" />
           <select id="lEstado" onchange="renderLeads()">
-            <option value="activos">Activos (en proceso)</option><option value="">Todos los estados</option><option value="finales">Finalizados (entregados y perdidos)</option><option value="entregado">Entregados</option><option value="perdido">Perdidos</option>
+            <option value="activos">Activos (en proceso)</option><option value="">Todos los estados</option><option value="finales">Finalizados (entregados, perdidos y descartados)</option><option value="entregado">Entregados</option><option value="perdido">Perdidos</option><option value="descartado">Descartados</option>
           </select>
           <select id="lComercial" class="solo-admin" onchange="renderLeads()"><option value="">Todos los comerciales</option></select>
           <select id="lMarca" onchange="renderLeads()"><option value="">Todas las marcas</option></select>
@@ -198,6 +198,7 @@
           <div class="dash-section"><h3 class="dash-title">Referencias más solicitadas</h3><div id="r-referencias"></div></div>
           <div class="dash-section"><h3 class="dash-title">Origen de los leads (y % que compró)</h3><div id="r-origenes"></div></div>
           <div class="dash-section"><h3 class="dash-title">Motivos de pérdida</h3><div id="r-perdidas"></div></div>
+          <div class="dash-section"><h3 class="dash-title">Motivos de descarte</h3><div id="r-descartes"></div></div>
           <div class="dash-section"><h3 class="dash-title">Gestiones por resultado</h3><div id="r-gestiones"></div></div>
         </div>
       </div>

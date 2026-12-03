@@ -26,7 +26,7 @@
  */
 
 // Versión del backend: la app avisa si la página espera una versión distinta
-const VERSION_BACKEND = '2026-12-02.1';
+const VERSION_BACKEND = '2026-12-03.1';
 
 const CONFIG = {
   EMPRESA: {
@@ -70,19 +70,22 @@ const CONFIG = {
 const ESTADOS_ = [
   ['nuevo', 'Nuevo'], ['contactado', 'Contactado'], ['cita', 'Cita / visita agendada'],
   ['cotizado', 'Cotizado'], ['negociacion', 'Negociación'], ['credito', 'Crédito en estudio'], ['aprobado', 'Aprobado / separado'],
-  ['facturado', 'Facturado'], ['entregado', 'Entregado'], ['perdido', 'Perdido']
+  ['facturado', 'Facturado'], ['entregado', 'Entregado'], ['perdido', 'Perdido'], ['descartado', 'Descartado']
 ];
+// Cerrados sin venta: Perdido (se trabajó y no compró) y Descartado (no califica: reportado, no contesta, condiciones, otra ciudad/curioso)
+const SIN_VENTA_ = ['perdido', 'descartado'];
+const MOTIVO_REPORTADO_ = 'Reportado en centrales de riesgo / sin perfil (incluye conductor sin experiencia)';
 const ESTADO_TXT_ = {}; ESTADOS_.forEach(e => ESTADO_TXT_[e[0]] = e[1]);
 const ORDEN_ESTADO_ = {}; ESTADOS_.forEach((e, i) => ORDEN_ESTADO_[e[0]] = i);
 // "Prueba de manejo" dejó de ser un estado: los leads antiguos se leen como "Cita / visita" (el historial conserva el nombre)
 ESTADO_TXT_.prueba = 'Prueba de manejo'; ORDEN_ESTADO_.prueba = ORDEN_ESTADO_.cita;
 // Volver a un estado anterior (o reabrir un perdido) solo lo hace supervisor, gerencia o admin, con justificación
 function esRetroceso_(de, a) {
-  if (!de || de === a || a === 'perdido') return false;
-  if (de === 'perdido') return true;
+  if (!de || de === a || SIN_VENTA_.indexOf(a) >= 0) return false;
+  if (SIN_VENTA_.indexOf(de) >= 0) return true;
   return (ORDEN_ESTADO_[a] || 0) < (ORDEN_ESTADO_[de] || 0);
 }
-const FINALES_ = ['entregado', 'perdido'];
+const FINALES_ = ['entregado', 'perdido', 'descartado'];
 const GANADOS_ = ['facturado', 'entregado'];
 const esActivo_ = l => FINALES_.indexOf(l.estado) < 0;
 // Perfiles: comercial (sus leads) · supervisor (su equipo, asignado por gerencia) · gerencia y admin (todo)
@@ -499,6 +502,7 @@ function guardarLead_(u, lead) {
   const esNuevo = !!lead.nuevo || !lead.id; delete lead.nuevo;
   if (lead.id) { lead.id = String(lead.id).replace(/\s+/g, ''); if (!/^[A-Za-z0-9#._-]{1,30}$/.test(lead.id)) throw new Error('El # del lead solo admite letras, números y . _ - #'); }
   if (lead.estado === 'perdido' && !String(lead.motivoPerdida || '').trim()) throw new Error('Indica el motivo por el que se perdió el lead');
+  if (lead.estado === 'descartado' && !String(lead.motivoDescarte || '').trim()) throw new Error('Indica el motivo por el que se descarta el lead');
   const usuarios = leerUsuarios_();
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
   let res;
@@ -547,11 +551,11 @@ function guardarLead_(u, lead) {
     const cambiaEstado = !previo || previo.estado !== lead.estado;
     // fecha del lead = día en que se crea o se sube; fecha de contacto = día en que sale de "Nuevo" (se registra sola)
     lead.fechaLead = previo ? (previo.fechaLead || previo.fechaContacto || fechaLoc_(previo.creado)) : hoyISO_();
-    if (!previo) lead.fechaContacto = lead.estado === 'nuevo' || lead.estado === 'perdido' ? '' : hoyISO_();
+    if (!previo) lead.fechaContacto = lead.estado === 'nuevo' || SIN_VENTA_.indexOf(lead.estado) >= 0 ? '' : hoyISO_();
     else {
       // en leads anteriores a este cambio la "fecha de contacto" era la fecha de ingreso: mientras sigan en Nuevo pasa a ser la fecha del lead
       const fcPrev = !previo.fechaLead && previo.estado === 'nuevo' ? '' : (previo.fechaContacto || '');
-      lead.fechaContacto = fcPrev || (previo.estado === 'nuevo' && lead.estado !== 'nuevo' && lead.estado !== 'perdido' ? hoyISO_() : '');
+      lead.fechaContacto = fcPrev || (previo.estado === 'nuevo' && lead.estado !== 'nuevo' && SIN_VENTA_.indexOf(lead.estado) < 0 ? hoyISO_() : '');
     }
     // vehículo de interés: obligatorio desde "Contactado" en adelante, o desde el inicio si es una visita en vitrina
     if (cambiaEstado && faltaVehiculo_(lead)) throw new Error(esVitrina_(lead.origen) && lead.estado === 'nuevo'
@@ -574,7 +578,7 @@ function guardarLead_(u, lead) {
 
 const esVitrina_ = o => /vitrina|showroom/i.test(String(o || ''));
 function faltaVehiculo_(l) {
-  const exige = esVitrina_(l.origen) || (l.estado !== 'nuevo' && l.estado !== 'perdido');
+  const exige = esVitrina_(l.origen) || (l.estado !== 'nuevo' && SIN_VENTA_.indexOf(l.estado) < 0);
   return exige && !(String(l.marca || '').trim() && String(l.referencia || '').trim());
 }
 
@@ -593,7 +597,7 @@ function importarLeads_(u, filas, comercial) {
   const t = (x, n) => String(x == null ? '' : x).trim().replace(/\s+/g, ' ').slice(0, n || 200);
   const tel10 = x => String(x || '').replace(/\D/g, '').slice(-10);
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
-  const creados = [], omitidos = [];
+  const creados = [], omitidos = []; let descartados = 0;
   try {
     const todos = leerLeads_(), vistos = {};
     todos.forEach(l => { const k = tel10(l.telefono); if (k) vistos[k] = l; });
@@ -605,12 +609,17 @@ function importarLeads_(u, filas, comercial) {
       if (!prospecto || tel10(telefono).length < 7) { omitidos.push({ fila: fila, prospecto: prospecto, motivo: !prospecto ? 'Sin nombre' : 'Teléfono inválido' }); return; }
       const dup = vistos[tel10(telefono)];
       if (dup) { omitidos.push({ fila: fila, prospecto: prospecto, motivo: dup.id ? 'Ya existe: ' + dup.id + ' (' + (dup.nombreComercial || dup.comercial) + ')' : 'Repetido en la misma base' }); return; }
-      const lead = { id: 'L-' + pad_(siguiente_('LEAD'), 4), estado: 'nuevo', prospecto: prospecto, telefono: telefono, correo: t(f.correo, 120).toLowerCase(),
+      const cal = f.calificacion && typeof f.calificacion === 'object' ? f.calificacion : undefined;
+      // Los que responden "Sí" a reporte negativo en centrales entran directo como Descartados
+      const reportado = !!cal && /^s[ií]/i.test(String(cal.reporteNegativo || '').trim());
+      const estado = reportado ? 'descartado' : 'nuevo';
+      const lead = { id: 'L-' + pad_(siguiente_('LEAD'), 4), estado: estado, prospecto: prospecto, telefono: telefono, correo: t(f.correo, 120).toLowerCase(),
         ciudad: t(f.ciudad, 60), origen: t(f.origen, 60) || 'Formulario', marca: t(f.marca, 40), referencia: t(f.referencia, 60), formaPago: 'Por definir',
-        observaciones: t(f.observaciones, 1000), calificacion: f.calificacion && typeof f.calificacion === 'object' ? f.calificacion : undefined,
+        observaciones: t(f.observaciones, 1000), calificacion: cal,
         fechaLead: hoy, fechaContacto: '', fechaSeguimiento: '', horaSeguimiento: '', comercial: comercial, nombreComercial: com.nombre,
         creado: ahora, creadoPor: u.correo, actualizado: ahora, actualizadoPor: u.correo, nCotizaciones: 0, importado: hoy, seguimientos: [],
-        historial: [{ id: 'H-' + Utilities.getUuid().slice(0, 8), fecha: ahora, de: '', a: 'nuevo', nota: 'Lead creado desde la base cargada' + (f.archivo ? ' (' + t(f.archivo, 80) + ')' : ''), usuario: u.correo }] };
+        historial: [{ id: 'H-' + Utilities.getUuid().slice(0, 8), fecha: ahora, de: '', a: estado, nota: 'Lead creado desde la base cargada' + (f.archivo ? ' (' + t(f.archivo, 80) + ')' : '') + (reportado ? ' · Descartado: ' + MOTIVO_REPORTADO_ : ''), usuario: u.correo }] };
+      if (reportado) { lead.motivoDescarte = MOTIVO_REPORTADO_; lead.fechaCierre = hoy; descartados++; }
       vistos[tel10(telefono)] = { id: '', prospecto: prospecto };
       nuevos.push(lead); creados.push(lead.id);
     });
@@ -619,11 +628,11 @@ function importarLeads_(u, filas, comercial) {
       h.getRange(h.getLastRow() + 1, 1, nuevos.length, ENC_LEADS.length).setValues(nuevos.map(filaLead_));
       const b = hoja_('Bitacora', ENC_BITACORA);
       b.getRange(b.getLastRow() + 1, 1, nuevos.length, ENC_BITACORA.length).setValues(nuevos.map(l => { const x = l.historial[0];
-        return [new Date(x.fecha), l.id, l.prospecto, l.nombreComercial, 'Estado', '', 'Nuevo', x.nota, '', u.correo, x.id]; }));
+        return [new Date(x.fecha), l.id, l.prospecto, l.nombreComercial, 'Estado', '', ESTADO_TXT_[l.estado], x.nota, '', u.correo, x.id]; }));
       tocarVersion_();
     }
   } finally { lock.releaseLock(); }
-  return { ok: true, creados: creados, omitidos: omitidos, comercial: comercial };
+  return { ok: true, creados: creados, omitidos: omitidos, descartados: descartados, comercial: comercial };
 }
 
 function escribirLead_(l, fila) {
@@ -636,7 +645,7 @@ function filaLead_(l) {
   const ult = (l.seguimientos || []).slice(-1)[0];
   return [l.id, l.fechaContacto || '', l.prospecto || '', "'" + String(l.telefono || ''), l.correo || '', l.documento ? "'" + l.documento : '', l.ciudad || '',
     l.marca || '', l.referencia || '', l.version || '', l.origen || '', ESTADO_TXT_[l.estado] || l.estado, l.fechaSeguimiento || '', l.horaSeguimiento || '',
-    l.comercial, l.nombreComercial || '', Number(l.valorEstimado) || '', l.formaPago || '', l.motivoPerdida || '', l.observaciones || '', l.nCotizaciones || 0,
+    l.comercial, l.nombreComercial || '', Number(l.valorEstimado) || '', l.formaPago || '', l.motivoPerdida || l.motivoDescarte || '', l.observaciones || '', l.nCotizaciones || 0,
     ult ? String(ult.fecha).slice(0, 10) + ' · ' + (ult.medio || '') + ' · ' + (ult.resultado || '') : '', l.fechaVenta || '', l.creado ? new Date(l.creado) : '', new Date(), JSON.stringify(limpio_(l))];
 }
 
@@ -1034,6 +1043,7 @@ function htmlInformeDia_(leads, cots, usuarios, per, titulo) {
   const cotP = cots.filter(c => enP(c.fecha));
   const ventas = leads.filter(l => GANADOS_.indexOf(l.estado) >= 0 && enP(l.fechaVenta));
   const perdidos = leads.filter(l => l.estado === 'perdido' && enP(l.fechaCierre));
+  const descartados = leads.filter(l => l.estado === 'descartado' && enP(l.fechaCierre));
   const activos = leads.filter(esActivo_), vencidos = activos.filter(l => l.fechaSeguimiento && l.fechaSeguimiento < hoy);
   const coms = {}; leads.forEach(l => coms[l.comercial] = true); gest.forEach(x => coms[x.g.usuario] = true);
   const porCom = Object.keys(coms).filter(Boolean).map(c => {
@@ -1049,7 +1059,7 @@ function htmlInformeDia_(leads, cots, usuarios, per, titulo) {
     '<p style="' + S_.sub + '">' + esc_(CONFIG.EMPRESA.nombre) + ' — gestiones del ' + txtPer + ' · enviado el ' + fechaLarga_() + '</p>' +
     kpis_([[gest.length, 'Gestiones', '#e9eef8', '#2c4887'], [nuevos.length, 'Leads nuevos', '#eff6ff', '#1d4ed8'],
       [cotP.length + ' · ' + cop_(cotP.reduce((s, c) => s + (Number(c.total) || 0), 0)), 'Cotizaciones', '#fffbeb', '#92400e'],
-      [ventas.length, 'Ventas', '#ecfdf5', '#047857'], [perdidos.length, 'Perdidos', '#fef2f2', '#b91c1c']]) +
+      [ventas.length, 'Ventas', '#ecfdf5', '#047857'], [perdidos.length, 'Perdidos', '#fef2f2', '#b91c1c'], [descartados.length, 'Descartados', '#f3f4f6', '#4b5563']]) +
     '<h2 style="' + S_.h2 + '">Por comercial</h2>' +
     (porCom.length ? tabla_(['Comercial', 'Gestiones', 'Sin contacto', 'Leads nuevos', 'Cotizaciones', 'Ventas', 'Perdidos', 'Activos hoy', 'Vencidos hoy'], porCom, [1, 2, 3, 4, 5, 6, 7, 8]) : '<p style="' + S_.sub + '">Sin actividad en el periodo</p>') +
     '<h2 style="' + S_.h2 + '">Resultados de las gestiones</h2><p style="font-size:12px">' + (Object.keys(porRes).sort((a, b) => porRes[b] - porRes[a]).map(k => esc_(k) + ': <b>' + porRes[k] + '</b>').join(' · ') || 'Ninguna gestión registrada') + '</p>' +

@@ -21,7 +21,7 @@ const GOOGLE_CLIENT_ID = '820863349253-ih6mgrjnksm2rjlrg08597bk8c1umcmn.apps.goo
 let EMPRESA = { nombre: 'Special Car', nit: '', direccion: '', ciudad: 'Bogotá D.C.', telefono: '', correo: '', web: '' };
 let VALIDEZ_COTIZACION = 8;
 // Versión de apps-script/Ventas.gs que espera esta página
-const VERSION_BACKEND_ESPERADA = '2026-11-23.1';
+const VERSION_BACKEND_ESPERADA = '2026-12-03.1';
 let _avisoVersion = false;
 
 // ===== CATÁLOGOS =====
@@ -35,7 +35,8 @@ const ESTADOS = [
   { k: 'aprobado', t: 'Aprobado / separado', c: 'st-aprobado' },
   { k: 'facturado', t: 'Facturado', c: 'st-facturado' },
   { k: 'entregado', t: 'Entregado', c: 'st-entregado' },
-  { k: 'perdido', t: 'Perdido', c: 'st-perdido' }
+  { k: 'perdido', t: 'Perdido', c: 'st-perdido' },
+  { k: 'descartado', t: 'Descartado', c: 'st-descartado' }
 ];
 const EST = {}; ESTADOS.forEach((e, i) => { EST[e.k] = Object.assign({ i }, e); });
 // "Prueba de manejo" ya no es un estado: los leads antiguos en ese estado se muestran como "Cita / visita"
@@ -50,11 +51,12 @@ const normalizarLead = l => {
 };
 // El vehículo de interés es obligatorio desde "Contactado" o desde el inicio si es una visita en vitrina
 const esVitrina = o => /vitrina|showroom/i.test(String(o || ''));
-const exigeVehiculo = (estado, origen) => esVitrina(origen) || (estado !== 'nuevo' && estado !== 'perdido');
+const CERRADOS_SIN_VENTA = ['perdido', 'descartado'];
+const exigeVehiculo = (estado, origen) => esVitrina(origen) || (estado !== 'nuevo' && !CERRADOS_SIN_VENTA.includes(estado));
 // Un asesor solo avanza: volver a un estado anterior (o reabrir un perdido) lo hace supervisor, gerencia o admin, con justificación
 function esRetroceso(de, a) {
-  if (!de || de === a || a === 'perdido') return false;
-  if (de === 'perdido') return true;
+  if (!de || de === a || CERRADOS_SIN_VENTA.includes(a)) return false;
+  if (CERRADOS_SIN_VENTA.includes(de)) return true;
   return (EST[a] || EST.nuevo).i < (EST[de] || EST.nuevo).i;
 }
 const puedeRetroceder = () => rolActual() !== 'comercial';
@@ -67,7 +69,7 @@ function htmlCiudad(id, valor, requerido) {
     <input id="${id}" class="inp-otra ${enLista ? 'hidden' : ''}" value="${esc(valor)}" placeholder="Escribe la ciudad"/>`;
 }
 function elegirCiudad(id, sel) { const inp = $(id); if (sel.value === '__otra') { inp.value = ''; inp.classList.remove('hidden'); inp.focus(); } else { inp.value = sel.value; inp.classList.add('hidden'); } }
-const FINALES = ['entregado', 'perdido'];
+const FINALES = ['entregado', 'perdido', 'descartado'];
 const GANADOS = ['facturado', 'entregado'];
 const esActivo = l => !FINALES.includes(l.estado);
 const ORIGENES = ['Campaña', 'WhatsApp', 'Formulario', 'KOMMO', 'Instagram', 'Facebook', 'TikTok', 'Página web / Google', 'Llamada entrante', 'Vitrina / showroom',
@@ -87,6 +89,10 @@ const RESULTADOS = [
 ];
 const CLASE_RES = t => (RESULTADOS.find(r => r.t === t) || { c: /cotizaci/i.test(t) ? 'res-info' : 'res-info' }).c;
 const MOTIVOS_PERDIDA = ['Precio', 'Compró otra marca', 'Compró en otro concesionario', 'Compró usado', 'Crédito negado', 'Desistió de la compra', 'No se pudo contactar', 'Tiempo de entrega', 'Valor de la retoma', 'Otro'];
+// Descartado = lead que no califica (no era un cliente real); Perdido = cliente que se fue
+const MOTIVOS_DESCARTE = ['Reportado en centrales de riesgo / sin perfil (incluye conductor sin experiencia)', 'No contesta llamadas ni mensajes', 'Es de otra ciudad',
+  'Solo averiguaba (curiosidad)', 'Sin cuota inicial', 'Solo con aprobación al 100% (solo capacidad transportadora)', 'Solo quiere un banco específico', 'Otro'];
+const MOTIVO_REPORTADO = MOTIVOS_DESCARTE[0];
 const FORMAS_PAGO = ['Contado', 'Crédito', 'Leasing', 'Retoma + crédito', 'Retoma + contado', 'Por definir'];
 const MARCAS = ['Chevrolet', 'Renault', 'Kia', 'Mazda', 'Toyota', 'Nissan', 'Hyundai', 'Volkswagen', 'Ford', 'Suzuki', 'BYD', 'Mercedes-Benz', 'BMW', 'Audi', 'Peugeot', 'Citroën', 'Jeep', 'Mitsubishi', 'Honda', 'Subaru', 'Volvo', 'MG', 'Chery', 'JAC', 'Great Wall', 'DFSK', 'Changan', 'Foton', 'JMC', 'Isuzu', 'Hino', 'Volvo Buses'];
 

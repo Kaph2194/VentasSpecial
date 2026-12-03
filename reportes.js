@@ -29,12 +29,13 @@ function datosReporte() {
   const nuevos = leads.filter(l => enRango(l.fechaLead, r));
   const ventas = leads.filter(l => GANADOS.includes(l.estado) && enRango(l.fechaVenta, r));
   const perdidos = leads.filter(l => l.estado === 'perdido' && enRango(l.fechaCierre || l.actualizado, r));
+  const descartados = leads.filter(l => l.estado === 'descartado' && enRango(l.fechaCierre || l.actualizado, r));
   const cotR = cots.filter(c => enRango(c.fecha, r));
   const gest = []; leads.forEach(l => (l.seguimientos || []).forEach(s => { if (enRango(s.fecha, r) && s.medio !== 'Cotización') gest.push(Object.assign({ lead: l }, s)); }));
   const activos = leads.filter(esActivo);
   const vencidos = activos.filter(l => l.fechaSeguimiento && diasR(l.fechaSeguimiento) < 0);
   const diasCierre = ventas.map(l => (parseD(l.fechaVenta) - parseD(l.fechaLead)) / 86400000).filter(n => n >= 0);
-  return { r, leads, cots, nuevos, ventas, perdidos, cotR, gest, activos, vencidos,
+  return { r, leads, cots, nuevos, ventas, perdidos, descartados, cotR, gest, activos, vencidos,
     valorVentas: ventas.reduce((s, l) => s + valorVenta(l), 0), valorCot: cotR.reduce((s, c) => s + (Number(c.total) || 0), 0),
     conversion: ventas.length + perdidos.length ? Math.round(ventas.length / (ventas.length + perdidos.length) * 100) : null,
     diasCierre: diasCierre.length ? Math.round(diasCierre.reduce((a, b) => a + b, 0) / diasCierre.length) : null };
@@ -58,7 +59,7 @@ function renderReportes() {
     kpi(d.gest.length, 'Gestiones registradas', `${d.vencidos.length} seguimientos vencidos hoy`, 'kpi-alerta') +
     kpi(d.cotR.length, 'Cotizaciones', fmtCOP(d.valorCot), 'kpi-cot') +
     kpi(d.ventas.length, 'Ventas (facturado / entregado)', fmtCOP(d.valorVentas), 'kpi-vigente') +
-    kpi(d.conversion === null ? '—' : d.conversion + '%', 'Tasa de cierre', `${d.ventas.length} ganados · ${d.perdidos.length} perdidos`, 'kpi-conv') +
+    kpi(d.conversion === null ? '—' : d.conversion + '%', 'Tasa de cierre', `${d.ventas.length} ganados · ${d.perdidos.length} perdidos · ${d.descartados.length} descartados`, 'kpi-conv') +
     kpi(d.diasCierre === null ? '—' : d.diasCierre + ' d', 'Tiempo promedio de cierre', 'del contacto a la venta', 'kpi-tiempo');
   // Embudo: estado actual de los leads que entraron en el periodo
   $('r-embudo').innerHTML = barras(ESTADOS.map(e => ({ t: e.t, badge: badgeEstado(e.k), v: d.nuevos.filter(l => l.estado === e.k).length, extra: pct(d.nuevos.filter(l => l.estado === e.k).length, d.nuevos.length) })).filter(f => f.v), null, 'No entraron leads en el periodo');
@@ -101,6 +102,9 @@ function renderReportes() {
   // Motivos de pérdida
   const pp = agrupar(d.perdidos, l => l.motivoPerdida);
   $('r-perdidas').innerHTML = barras(Object.entries(pp).map(([k, l]) => ({ t: k, v: l.length, extra: pct(l.length, d.perdidos.length) })).sort((a, b) => b.v - a.v), null, 'Ningún lead perdido en el periodo');
+  // Motivos de descarte
+  const pd = agrupar(d.descartados, l => l.motivoDescarte);
+  $('r-descartes').innerHTML = barras(Object.entries(pd).map(([k, l]) => ({ t: k, v: l.length, extra: pct(l.length, d.descartados.length) })).sort((a, b) => b.v - a.v), null, 'Ningún lead descartado en el periodo');
   // Gestiones por resultado
   const pg = agrupar(d.gest, g => g.resultado);
   $('r-gestiones').innerHTML = barras(Object.entries(pg).map(([k, l]) => ({ t: k, v: l.length })).sort((a, b) => b.v - a.v).slice(0, 10), null, 'Sin gestiones en el periodo');
@@ -122,9 +126,9 @@ function exportarExcel() {
   const hoja = (filas, nombre, anchos) => { const ws = XLSX.utils.json_to_sheet(filas); if (anchos) ws['!cols'] = anchos.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, nombre); };
   hoja(d.leads.map(l => ({ '# Lead': l.id, 'Fecha lead': l.fechaLead, 'Fecha contacto': l.fechaContacto || '', 'Prospecto': l.prospecto, 'Teléfono': l.telefono, 'Correo': l.correo || '', 'Documento': l.documento || '', 'Ciudad': l.ciudad || '',
     'Marca': l.marca, 'Referencia': l.referencia, 'Versión': l.version || '', 'Origen': l.origen || '', 'Estado': EST[l.estado].t, 'Fecha seguimiento': l.fechaSeguimiento || '', 'Hora': l.horaSeguimiento || '',
-    'Comercial': nombreUsuario(l.comercial), 'Valor estimado': Number(l.valorEstimado) || 0, 'Forma de pago': l.formaPago || '', 'Retoma': l.retoma || '', 'Motivo pérdida': l.motivoPerdida || '',
+    'Comercial': nombreUsuario(l.comercial), 'Valor estimado': Number(l.valorEstimado) || 0, 'Forma de pago': l.formaPago || '', 'Retoma': l.retoma || '', 'Motivo pérdida': l.motivoPerdida || '', 'Motivo descarte': l.motivoDescarte || '',
     'Cotizaciones': cotizacionesDe(l.id).length, 'Gestiones': (l.seguimientos || []).length, 'Última gestión': (ultimaGestion(l) || {}).resultado || '', 'Fecha venta': l.fechaVenta || '', 'Valor venta': GANADOS.includes(l.estado) ? valorVenta(l) : '', 'Observaciones': l.observaciones || '' })),
-    'Leads', [9, 12, 26, 14, 24, 12, 12, 12, 16, 16, 18, 18, 12, 7, 20, 14, 14, 18, 20, 8, 8, 20, 12, 14, 40]);
+    'Leads', [9, 12, 26, 14, 24, 12, 12, 12, 16, 16, 18, 18, 12, 7, 20, 14, 14, 18, 20, 30, 8, 8, 20, 12, 14, 40]);
   hoja(d.cots.map(c => ({ 'N° cotización': c.id, 'Fecha': c.fecha, 'Válida hasta': c.validaHasta, '# Lead': c.leadId, 'Cliente': (c.cliente || {}).nombre || '', 'Marca': c.vehiculo.marca, 'Referencia': c.vehiculo.referencia,
     'Versión': [c.vehiculo.version, c.vehiculo.modelo].filter(Boolean).join(' '), 'Precio lista': Number(c.precioLista) || 0, 'Descuento': Number(c.descuento) || 0, 'Total': Number(c.total) || 0, 'Forma de pago': c.formaPago || '',
     'Cuota inicial': Number(c.cuotaInicial) || '', 'Plazo': Number(c.plazoMeses) || '', 'Cuota mensual': Number(c.cuotaMensual) || '', 'Estado': cotVencida(c) ? 'Vencida' : (ESTADOS_COT[c.estado] || {}).t, 'Tipo': c.tipo === 'cargada' ? 'Cargada' : 'Generada', 'Comercial': nombreUsuario(c.comercial) })),

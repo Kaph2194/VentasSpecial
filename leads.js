@@ -86,7 +86,7 @@ function renderTablaLeads() {
   tb.innerHTML = leadsFiltrados.map(l => {
     const u = ultimaGestion(l), nc = cotizacionesDe(l.id).length;
     const d = l.fechaSeguimiento ? diasR(l.fechaSeguimiento) : null;
-    return `<tr class="${!esActivo(l) ? (l.estado === 'perdido' ? 'fila-perdido' : 'fila-ganado') : d !== null && d < 0 ? 'fila-vencido' : ''}">
+    return `<tr class="${!esActivo(l) ? (CERRADOS_SIN_VENTA.includes(l.estado) ? 'fila-perdido' : 'fila-ganado') : d !== null && d < 0 ? 'fila-vencido' : ''}">
       <td class="td-id"><a href="#lead=${esc(l.id)}" onclick="event.preventDefault();abrirFicha('${esc(l.id)}')">${esc(l.id)}</a></td>
       <td class="td-nombre" onclick="abrirFicha('${esc(l.id)}')" title="${esc(l.prospecto)}">${esc(l.prospecto)}<div class="td-sub">${esc([l.ciudad, l.origen].filter(Boolean).join(' · '))}</div></td>
       <td class="td-contacto"><a href="${linkWa(l.telefono)}" target="_blank" rel="noopener" title="WhatsApp">${esc(l.telefono)}</a>${l.correo ? `<div class="td-sub">${esc(l.correo)}</div>` : ''}</td>
@@ -107,13 +107,16 @@ function renderTablaLeads() {
 
 // ===== TABLERO (kanban): arrastrar una tarjeta cambia el estado =====
 function renderTablero() {
-  // 10 columnas en 2 filas de 5: Nuevo → Entregado + Perdido. Entregados y perdidos: últimos 30 días.
+  // 2 filas de 5: Nuevo → Entregado y, en la última casilla, Perdido y Descartado uno sobre otro. Cerrados: últimos 30 días.
   const hace30 = sumarDias(hoyISO(), -30);
   const base = filtrarLeads(true);
   const lista = base.filter(l => esActivo(l) || String(l.fechaCierre || l.fechaVenta || l.actualizado || '').slice(0, 10) >= hace30);
   const cols = ESTADOS;
   $('l-count').textContent = `${lista.filter(esActivo).length} activo(s)`;
-  $('leads-tablero').innerHTML = `<div class="kb-leyenda"><span><i class="kb-dot kb-venc"></i>Seguimiento vencido</span><span><i class="kb-dot kb-hoy"></i>Para hoy</span><span><i class="kb-dot kb-sin"></i>Sin fecha</span><span class="td-sub">Clic en el nombre para gestionar · arrastra la tarjeta para cambiar de estado</span><span class="kb-perdidos"><button class="link-btn" onclick="verPerdidos()">Ver todos los perdidos</button></span></div><div class="kb-cols">` + cols.map(e => {
+  $('leads-tablero').innerHTML = `<div class="kb-leyenda"><span><i class="kb-dot kb-venc"></i>Seguimiento vencido</span><span><i class="kb-dot kb-hoy"></i>Para hoy</span><span><i class="kb-dot kb-sin"></i>Sin fecha</span><span class="td-sub">Clic en el nombre para gestionar · arrastra la tarjeta para cambiar de estado</span><span class="kb-perdidos"><button class="link-btn" onclick="verPerdidos()">Ver todos los perdidos</button> · <button class="link-btn" onclick="verDescartados()">Ver todos los descartados</button></span></div><div class="kb-cols">`
+    + cols.filter(e => !CERRADOS_SIN_VENTA.includes(e.k)).map(colKanban).join('')
+    + `<div class="kb-stack">${CERRADOS_SIN_VENTA.map(k => colKanban(EST[k])).join('')}</div></div>`;
+  function colKanban(e) {
     const items = lista.filter(l => l.estado === e.k).sort((a, b) => valorOrden(a, 'fechaSeguimiento').localeCompare(valorOrden(b, 'fechaSeguimiento')));
     return `<div class="kb-col" data-estado="${e.k}" ondragover="event.preventDefault();this.classList.add('kb-over')" ondragleave="this.classList.remove('kb-over')" ondrop="soltarEnColumna(event,'${e.k}')">
       <div class="kb-tit"><span class="st ${e.c}">${esc(e.t)}</span><b>${items.length}</b></div>${FINALES.includes(e.k) ? '<div class="td-sub kb-nota">Últimos 30 días</div>' : ''}
@@ -121,8 +124,9 @@ function renderTablero() {
         const cls = !esActivo(l) ? '' : !l.fechaSeguimiento ? 'kb-sin' : d < 0 ? 'kb-venc' : d === 0 ? 'kb-hoy' : '';
         const tip = `${l.id} · ${[l.marca, l.referencia].filter(Boolean).join(' ')}${veEquipo() ? ' · ' + nombreUsuario(l.comercial) : ''}${l.fechaSeguimiento && esActivo(l) ? ' · seguimiento ' + fmtD(l.fechaSeguimiento) : ''}`;
         return `<button class="kb-card ${cls}" draggable="true" title="${esc(tip)}" ondragstart="event.dataTransfer.setData('text/plain','${esc(l.id)}')" onclick="abrirFicha('${esc(l.id)}')">${esc(l.prospecto)}</button>`; }).join('') || '<div class="kb-vacio">—</div>'}</div></div>`;
-  }).join('') + '</div>';
+  }
 }
+function verDescartados() { leadsModo = 'tabla'; $('lEstado').value = 'descartado'; renderLeads(); }
 function verPerdidos() { leadsModo = 'tabla'; $('lEstado').value = 'perdido'; renderLeads(); }
 function soltarEnColumna(ev, estado) {
   ev.preventDefault(); document.querySelectorAll('.kb-over').forEach(x => x.classList.remove('kb-over'));
@@ -147,18 +151,19 @@ function pedirCambioEstado(id, nuevo) {
   const pideVeh = exigeVehiculo(nuevo, l.origen) && !(l.marca && l.referencia);
   abrirModal(`Cambiar estado — ${esc(l.id)} · ${esc(l.prospecto)}`, `
     <div class="cambio-est">${badgeEstado(l.estado)} <span>${atras ? '↩' : '→'}</span> ${badgeEstado(nuevo)}</div>
-    ${l.estado === 'nuevo' && nuevo !== 'nuevo' && nuevo !== 'perdido' && !l.fechaContacto ? `<p class="nota-cal">📅 Se registra hoy (${fmtD(hoyISO())}) como fecha de contacto.</p>` : ''}
+    ${l.estado === 'nuevo' && nuevo !== 'nuevo' && !CERRADOS_SIN_VENTA.includes(nuevo) && !l.fechaContacto ? `<p class="nota-cal">📅 Se registra hoy (${fmtD(hoyISO())}) como fecha de contacto.</p>` : ''}
     ${pideVeh ? `<div class="form-sect" style="margin-top:12px">Vehículo de interés *</div><div class="form-grid">
       <div class="form-group"><label>Marca *</label><input id="ce_marca" list="dl-marcas" value="${esc(l.marca || '')}" oninput="actualizarDlReferencias('ce_marca','dl-refs')" placeholder="Ej: Mazda"/></div>
       <div class="form-group"><label>Referencia *</label><input id="ce_ref" list="dl-refs" value="${esc(l.referencia || '')}" placeholder="Ej: CX-30"/></div>
       <div class="form-group"><label>Versión / año</label><input id="ce_version" value="${esc(l.version || '')}"/></div></div>` : ''}
-    ${atras ? `<div class="aviso-retroceso">↩ <b>${l.estado === 'perdido' ? 'Reabrir un lead perdido' : 'Volver a un estado anterior'}</b>: queda registrado en el historial con tu nombre y la justificación.</div>
+    ${atras ? `<div class="aviso-retroceso">↩ <b>${l.estado === 'perdido' ? 'Reabrir un lead perdido' : l.estado === 'descartado' ? 'Reactivar un lead descartado' : 'Volver a un estado anterior'}</b>: queda registrado en el historial con tu nombre y la justificación.</div>
       <div class="form-group" style="margin-top:12px"><label>Justificación *</label><textarea id="ce_just" rows="2" placeholder="Ej: el banco negó el crédito y el cliente volvió a negociar otra referencia"></textarea></div>` : ''}
     ${nuevo === 'perdido' ? `<div class="form-group" style="margin-top:14px"><label>Motivo de pérdida *</label><select id="ce_motivo"><option value="">— Selecciona —</option>${MOTIVOS_PERDIDA.map(m => `<option ${l.motivoPerdida === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>` : ''}
-    <div class="form-group" style="margin-top:14px"><label>Nota (opcional)</label><textarea id="ce_nota" rows="2" placeholder="${nuevo === 'perdido' ? 'Ej: compró un Kia Sportage en otro concesionario' : nuevo === 'facturado' ? 'Ej: factura FV-1234, entrega programada' : 'Detalle del avance'}"></textarea></div>
+    ${nuevo === 'descartado' ? `<div class="form-group" style="margin-top:14px"><label>Motivo del descarte *</label><select id="ce_motivo_desc"><option value="">— Selecciona —</option>${MOTIVOS_DESCARTE.map(m => `<option ${l.motivoDescarte === m ? 'selected' : ''}>${esc(m)}</option>`).join('')}</select></div>` : ''}
+    <div class="form-group" style="margin-top:14px"><label>Nota (opcional)</label><textarea id="ce_nota" rows="2" placeholder="${nuevo === 'descartado' ? 'Ej: tiene reporte con un banco; vuelve a consultar en 6 meses' : nuevo === 'perdido' ? 'Ej: compró un Kia Sportage en otro concesionario' : nuevo === 'facturado' ? 'Ej: factura FV-1234, entrega programada' : 'Detalle del avance'}"></textarea></div>
     ${!fin ? `<div class="form-grid" style="margin-top:12px"><div class="form-group"><label>Próximo seguimiento</label><input type="date" id="ce_fecha" value="${esc(l.fechaSeguimiento && diasR(l.fechaSeguimiento) >= 0 ? l.fechaSeguimiento : sumarDias(hoyISO(), 2))}"/></div>
       <div class="form-group"><label>Hora</label><input type="time" id="ce_hora" value="${esc(l.horaSeguimiento || '09:00')}"/></div></div>`
-      : `<p class="nota-cal">${nuevo === 'perdido' ? '✖ El lead se cierra como <b>perdido</b>' : '✅ El lead finaliza como <b>venta entregada</b>'}: se cancela el seguimiento pendiente en el calendario.</p>`}`,
+      : `<p class="nota-cal">${nuevo === 'descartado' ? '⛔ El lead se cierra como <b>descartado</b> (no califica)' : nuevo === 'perdido' ? '✖ El lead se cierra como <b>perdido</b>' : '✅ El lead finaliza como <b>venta entregada</b>'}: se cancela el seguimiento pendiente en el calendario.</p>`}`,
     `<button class="btn btn-primary-dark" onclick="confirmarCambioEstado('${esc(id)}','${nuevo}',this)">Cambiar a “${esc(e.t)}”</button>`, 'modal-md');
 }
 async function confirmarCambioEstado(id, nuevo, btn) {
@@ -167,6 +172,8 @@ async function confirmarCambioEstado(id, nuevo, btn) {
   const nota = ($('ce_nota') || {}).value || '';
   if (nuevo === 'perdido') { const m = $('ce_motivo').value; if (!m) { mostrarToast('Selecciona el motivo de pérdida', 'error'); return; } l.motivoPerdida = m; }
   else delete l.motivoPerdida;
+  if (nuevo === 'descartado') { const m = $('ce_motivo_desc').value; if (!m) { mostrarToast('Selecciona el motivo del descarte', 'error'); return; } l.motivoDescarte = m; }
+  else delete l.motivoDescarte;
   const atras = esRetroceso(orig.estado, nuevo), just = (($('ce_just') || {}).value || '').trim();
   if (atras && just.length < 10) { mostrarToast('Escribe la justificación (mínimo 10 caracteres)', 'error'); return; }
   if (atras) l.justificacionRetroceso = just;
@@ -175,7 +182,7 @@ async function confirmarCambioEstado(id, nuevo, btn) {
     if (!l.marca || !l.referencia) { mostrarToast('Indica la marca y la referencia del vehículo de interés', 'error'); ($('ce_marca').value ? $('ce_ref') : $('ce_marca')).focus(); return; }
   }
   if ($('ce_fecha')) { l.fechaSeguimiento = $('ce_fecha').value || ''; l.horaSeguimiento = $('ce_hora').value || ''; }
-  l.historial = (l.historial || []).concat([{ id: uid('H'), fecha: ahoraISO(), de: l.estado, a: nuevo, nota: (atras ? '↩ Retroceso autorizado: ' + just + (nota.trim() ? ' · ' : '') : '') + nota.trim() + (nuevo === 'perdido' ? (nota.trim() ? ' · ' : '') + 'Motivo: ' + l.motivoPerdida : ''), usuario: S.usuario.correo }]);
+  l.historial = (l.historial || []).concat([{ id: uid('H'), fecha: ahoraISO(), de: l.estado, a: nuevo, nota: (atras ? '↩ Retroceso autorizado: ' + just + (nota.trim() ? ' · ' : '') : '') + nota.trim() + (nuevo === 'perdido' ? (nota.trim() ? ' · ' : '') + 'Motivo: ' + l.motivoPerdida : nuevo === 'descartado' ? (nota.trim() ? ' · ' : '') + 'Descartado: ' + l.motivoDescarte : ''), usuario: S.usuario.correo }]);
   l.estado = nuevo;
   await conEspera(btn, async () => {
     try { await guardarLeadRemoto(l); cerrarModal(); mostrarToast(`${l.id}: ${EST[nuevo].t}`, 'success'); if (nuevo === 'facturado') sugerirSiguiente(l.id); }
@@ -271,7 +278,7 @@ function abrirFicha(id, foco) {
   const l = S.leads.find(x => x.id === id); if (!l) { mostrarToast('No se encontró el lead ' + id, 'error'); return; }
   history.replaceState(null, '', '#lead=' + id);
   const act = esActivo(l), cots = cotizacionesDe(id), idxE = EST[l.estado].i;
-  const pasos = ESTADOS.filter(e => e.k !== 'perdido').map(e => EST[e.k]);
+  const pasos = ESTADOS.filter(e => !CERRADOS_SIN_VENTA.includes(e.k)).map(e => EST[e.k]);
   const timeline = [].concat((l.historial || []).map(h => ({ f: h.fecha, tipo: 'estado', h })), (l.seguimientos || []).map(s => ({ f: s.fecha, tipo: 'gestion', s })))
     .sort((a, b) => String(b.f).localeCompare(String(a.f)));
   const saludo = `Hola ${String(l.prospecto).split(' ')[0]}, te saluda ${S.usuario.nombre} de ${EMPRESA.nombre}. `;
@@ -291,10 +298,11 @@ function abrirFicha(id, foco) {
         </div>
         ${l.observaciones ? `<div class="ficha-obs">📝 ${esc(l.observaciones)}</div>` : ''}
         ${l.estado === 'perdido' ? `<div class="ficha-obs txt-r">✖ Perdido: ${esc(l.motivoPerdida || '')}</div>` : ''}
+        ${l.estado === 'descartado' ? `<div class="ficha-obs txt-desc">⛔ Descartado: ${esc(l.motivoDescarte || '')}</div>` : ''}
       </div>
     </div>
-    <div class="stepper">${pasos.map(e => `<button class="paso ${e.i < idxE && l.estado !== 'perdido' ? 'hecho' : ''} ${e.k === l.estado ? 'actual' : ''} ${!puedeRetroceder() && esRetroceso(l.estado, e.k) ? 'bloqueado' : ''}" onclick="pedirCambioEstado('${esc(l.id)}','${e.k}')" title="${!puedeRetroceder() && esRetroceso(l.estado, e.k) ? 'Solo supervisor o gerencia pueden volver a un estado anterior' : 'Cambiar a ' + esc(e.t)}"><span>${e.i + 1}</span>${esc(e.t)}</button>`).join('')}
-      <button class="paso paso-perdido ${l.estado === 'perdido' ? 'actual' : ''}" onclick="pedirCambioEstado('${esc(l.id)}','perdido')">✖ Perdido</button></div>
+    <div class="stepper">${pasos.map(e => `<button class="paso ${e.i < idxE && !CERRADOS_SIN_VENTA.includes(l.estado) ? 'hecho' : ''} ${e.k === l.estado ? 'actual' : ''} ${!puedeRetroceder() && esRetroceso(l.estado, e.k) ? 'bloqueado' : ''}" onclick="pedirCambioEstado('${esc(l.id)}','${e.k}')" title="${!puedeRetroceder() && esRetroceso(l.estado, e.k) ? 'Solo supervisor o gerencia pueden volver a un estado anterior' : 'Cambiar a ' + esc(e.t)}"><span>${e.i + 1}</span>${esc(e.t)}</button>`).join('')}
+      <button class="paso paso-perdido ${l.estado === 'perdido' ? 'actual' : ''}" onclick="pedirCambioEstado('${esc(l.id)}','perdido')">✖ Perdido</button><button class="paso paso-descartado ${l.estado === 'descartado' ? 'actual' : ''}" onclick="pedirCambioEstado('${esc(l.id)}','descartado')">⛔ Descartado</button></div>
 
     ${act ? `<div class="form-sect" id="sec-gestion">Registrar gestión</div>
     <div class="gest-rapida">
@@ -448,17 +456,18 @@ async function leerBaseLeads(input) {
       const k = telWa(telefono), dup = S.leads.find(x => telWa(x.telefono) === k);
       l.problema = !l.prospecto ? 'Sin nombre' : String(telefono).replace(/\D/g, '').length < 7 ? 'Teléfono inválido' : dup ? `Ya existe: ${dup.id} (${nombreUsuario(dup.comercial)})` : vistos[k] ? 'Repetido en el archivo' : '';
       vistos[k] = true;
+      l.descartar = /^s[ií]/i.test(String(calificacion.reporteNegativo || '').trim());
       return l;
     });
     _carga = leads;
-    const ok = leads.filter(l => !l.problema);
-    $('cb_prev').innerHTML = `<div class="cb-resumen"><b>${leads.length}</b> fila(s) · <span class="txt-v"><b>${ok.length}</b> se crearán en Nuevo</span>${leads.length - ok.length ? ` · <span class="txt-r"><b>${leads.length - ok.length}</b> se omitirán</span>` : ''}</div>
+    const ok = leads.filter(l => !l.problema), desc = ok.filter(l => l.descartar).length, enNuevo = ok.length - desc;
+    $('cb_prev').innerHTML = `<div class="cb-resumen"><b>${leads.length}</b> fila(s) · <span class="txt-v"><b>${enNuevo}</b> se crearán en Nuevo</span>${desc ? ` · <span class="txt-desc"><b>${desc}</b> quedarán Descartados (reportados)</span>` : ''}${leads.length - ok.length ? ` · <span class="txt-r"><b>${leads.length - ok.length}</b> se omitirán</span>` : ''}</div>
       <div class="table-wrapper cb-tabla"><table><thead><tr><th>Fila</th><th>Prospecto</th><th>Teléfono</th><th>Ciudad</th><th>Origen</th><th>Calificación</th><th></th></tr></thead><tbody>
       ${leads.map(l => `<tr class="${l.problema ? 'fila-perdido' : ''}"><td>${l.fila}</td><td><b>${esc(l.prospecto || '—')}</b><div class="td-sub">${esc(l.correo)}</div></td><td>${esc(l.telefono)}</td><td>${esc(l.ciudad)}</td><td>${esc(l.origen)}</td>
         <td class="td-sub">${esc([l.calificacion.reporteNegativo ? 'Reporte negativo: ' + l.calificacion.reporteNegativo : '', l.calificacion.ingresos ? 'Ingresos: ' + l.calificacion.ingresos : '', l.calificacion.cuotaInicial ? 'Cuota inicial: ' + l.calificacion.cuotaInicial : ''].filter(Boolean).join(' · '))}</td>
-        <td>${l.problema ? `<span class="txt-r">${esc(l.problema)}</span>` : '<span class="txt-v">✓ Nuevo</span>'}</td></tr>`).join('')}
+        <td>${l.problema ? `<span class="txt-r">${esc(l.problema)}</span>` : l.descartar ? '<span class="txt-desc">⛔ Se descarta: reportado</span>' : '<span class="txt-v">✓ Nuevo</span>'}</td></tr>`).join('')}
       </tbody></table></div>`;
-    $('cb_btn').disabled = !ok.length; $('cb_btn').textContent = ok.length ? `Crear ${ok.length} lead(s) en Nuevo` : 'Nada para crear';
+    $('cb_btn').disabled = !ok.length; $('cb_btn').textContent = !ok.length ? 'Nada para crear' : desc ? `Crear ${ok.length} lead(s) (${enNuevo} en Nuevo, ${desc} descartados)` : `Crear ${ok.length} lead(s) en Nuevo`;
   } catch (e) { _carga = null; $('cb_prev').innerHTML = `<p class="txt-r">${esc(e.message)}</p>`; $('cb_btn').disabled = true; }
 }
 async function confirmarCargaBase(btn) {
@@ -470,7 +479,8 @@ async function confirmarCargaBase(btn) {
       const r = await api('importarLeads', { leads: filas, comercial });
       await sincronizar(true);
       cerrarModal();
-      mostrarToast(`✅ ${r.creados.length} lead(s) creados en Nuevo para ${nombreUsuario(r.comercial)}${r.omitidos.length ? ` · ${r.omitidos.length} omitido(s)` : ''}`, 'success');
+      const nDesc = r.descartados || 0;
+      mostrarToast(`✅ ${r.creados.length} lead(s) creados para ${nombreUsuario(r.comercial)} (${r.creados.length - nDesc} en Nuevo${nDesc ? `, ${nDesc} descartados` : ''})${r.omitidos.length ? ` · ${r.omitidos.length} omitido(s)` : ''}`, 'success');
       if (r.omitidos.length) console.warn('Filas omitidas', r.omitidos);
       leadsModo = 'tablero'; if (typeof irAVista === 'function') irAVista('leads'); else renderLeads();
     } catch (e) { mostrarToast(e.message, 'error'); }
