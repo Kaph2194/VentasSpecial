@@ -26,7 +26,7 @@
  */
 
 // Versión del backend: la app avisa si la página espera una versión distinta
-const VERSION_BACKEND = '2026-12-03.1';
+const VERSION_BACKEND = '2026-12-04.1';
 
 const CONFIG = {
   EMPRESA: {
@@ -518,7 +518,7 @@ function guardarLead_(u, lead) {
       if (u.rol === 'comercial') lead.comercial = previo.comercial;     // gerencia/admin reasignan a cualquiera; el supervisor, dentro de su equipo
       lead.historial = unir_(previo.historial, lead.historial);
       lead.seguimientos = unir_(previo.seguimientos, lead.seguimientos);
-      lead.creado = previo.creado; lead.creadoPor = previo.creadoPor; lead.eventId = previo.eventId; lead.eventoInvitado = previo.eventoInvitado;
+      lead.creado = previo.creado; lead.creadoPor = previo.creadoPor; lead.eventId = previo.eventId; lead.eventoInvitado = previo.eventoInvitado; lead.eventCal = previo.eventCal;
       lead.venta = previo.venta;   // el cierre de venta solo se cambia con guardarVenta
     } else {
       if (!lead.id) lead.id = 'L-' + pad_(siguiente_('LEAD'), 4);
@@ -692,11 +692,23 @@ function diaSiguiente_(iso) { const d = fechaHora_(iso); d.setDate(d.getDate() +
  * Usa el servicio avanzado "Google Calendar API" (activado en appsscript.json).
  */
 function sincronizarEventoLead_(l, previo) {
-  const calId = calendario_().getId();
+  ocultarAgendaDueno_();
+  const dueno = normCorreo_(Session.getEffectiveUser().getEmail());
+  // Cada agenda queda en el correo del usuario dueño del lead: los leads de otros usuarios se crean en el calendario
+  // de servicio "Ventas - Seguimientos" (oculto y sin recordatorios en la cuenta dueña) con el usuario como invitado;
+  // los leads propios de la cuenta dueña van a su calendario principal.
+  const propio = normCorreo_(l.comercial) === dueno;
+  const calVentas = calendario_().getId();
+  const calId = propio ? 'primary' : calVentas;
+  const calPrevio = l.eventCal === 'primary' ? 'primary' : calVentas;
   const envio = CONFIG.ENVIAR_INVITACIONES ? 'all' : 'none';
   if (!esActivo_(l) || !l.fechaSeguimiento) {
-    if (l.eventId) { try { Calendar.Events.remove(calId, l.eventId, { sendUpdates: envio }); } catch (e) { console.warn('Evento ya borrado ' + l.eventId); } }
-    delete l.eventId; delete l.eventoInvitado; return;
+    if (l.eventId) { try { Calendar.Events.remove(calPrevio, l.eventId, { sendUpdates: envio }); } catch (e) { console.warn('Evento ya borrado ' + l.eventId); } }
+    delete l.eventId; delete l.eventoInvitado; delete l.eventCal; return;
+  }
+  if (l.eventId && calPrevio !== calId) {   // cambió de dueño entre la cuenta dueña y otro usuario
+    try { Calendar.Events.remove(calPrevio, l.eventId, { sendUpdates: envio }); } catch (e) { console.warn('Evento ya borrado ' + l.eventId); }
+    delete l.eventId;
   }
   const ult = (l.seguimientos || []).slice(-1)[0];
   // Qué hacer en la tarea, según el último resultado registrado
@@ -712,25 +724,60 @@ function sincronizarEventoLead_(l, previo) {
   const conHora = /^\d{1,2}:\d{2}/.test(l.horaSeguimiento || '');
   const inicio = fechaHora_(l.fechaSeguimiento, l.horaSeguimiento);
   const f = d => Utilities.formatDate(d, CONFIG.ZONA, "yyyy-MM-dd'T'HH:mm:ss");
-  const dueno = normCorreo_(Session.getEffectiveUser().getEmail());
   const recurso = {
     summary: '☑ Tarea: ' + accion + ' · ' + l.prospecto + ' (' + l.id + ')' + (l.marca ? ' · ' + l.marca + ' ' + (l.referencia || '') : ''),
     description: desc,
     start: conHora ? { dateTime: f(inicio), timeZone: CONFIG.ZONA } : { date: l.fechaSeguimiento },
     end: conHora ? { dateTime: f(new Date(inicio.getTime() + CONFIG.DURACION_EVENTO_MIN * 60000)), timeZone: CONFIG.ZONA } : { date: diaSiguiente_(l.fechaSeguimiento) },
-    attendees: l.comercial === dueno ? [] : [{ email: l.comercial, displayName: l.nombreComercial || '' }],
+    attendees: propio ? [] : [{ email: l.comercial, displayName: l.nombreComercial || '' }],
     guestsCanSeeOtherGuests: false, guestsCanInviteOthers: false,
-    reminders: { useDefault: false, overrides: conHora ? [{ method: 'popup', minutes: 30 }, { method: 'popup', minutes: 24 * 60 }, { method: 'email', minutes: 60 }]
+    // los recordatorios del evento solo aplican al calendario donde se crea: para los leads de otros usuarios se dejan vacíos
+    // (la cuenta dueña no recibe avisos ajenos; el invitado usa los recordatorios de su propio calendario)
+    reminders: !propio ? { useDefault: false, overrides: [] } : { useDefault: false, overrides: conHora ? [{ method: 'popup', minutes: 30 }, { method: 'popup', minutes: 24 * 60 }, { method: 'email', minutes: 60 }]
       : [{ method: 'popup', minutes: 15 * 60 }, { method: 'email', minutes: 15 * 60 }] }   // todo el día: el día anterior 9:00 a.m.
   };
   // solo se notifica al comercial si cambió la fecha, la hora o el comercial (no por cada gestión)
   const cambio = !previo || previo.fechaSeguimiento !== l.fechaSeguimiento || (previo.horaSeguimiento || '') !== (l.horaSeguimiento || '') || previo.comercial !== l.comercial || !esActivo_(previo);
   if (l.eventId) {
-    try { l.eventId = Calendar.Events.update(recurso, calId, l.eventId, { sendUpdates: cambio ? envio : 'none' }).id; l.eventoInvitado = l.comercial; return; }
+    try { l.eventId = Calendar.Events.update(recurso, calId, l.eventId, { sendUpdates: cambio ? envio : 'none' }).id; l.eventoInvitado = l.comercial; l.eventCal = propio ? 'primary' : 'ventas'; return; }
     catch (e) { console.warn('No se pudo actualizar el evento ' + l.eventId + ', se crea de nuevo', e); }
   }
   l.eventId = Calendar.Events.insert(recurso, calId, { sendUpdates: envio }).id;
-  l.eventoInvitado = l.comercial;
+  l.eventoInvitado = l.comercial; l.eventCal = propio ? 'primary' : 'ventas';
+}
+/** Oculta el calendario de servicio "Ventas - Seguimientos" en la cuenta dueña y le quita avisos (una sola vez). */
+function ocultarAgendaDueno_() {
+  const props = PropertiesService.getScriptProperties();
+  if (props.getProperty('AGENDA_DUENO_OCULTA') === '1' || !CONFIG.CALENDARIO_NOMBRE) return;
+  try {
+    Calendar.CalendarList.patch({ hidden: true, selected: false, defaultReminders: [], notificationSettings: { notifications: [] } }, calendario_().getId());
+    props.setProperty('AGENDA_DUENO_OCULTA', '1');
+  } catch (e) { console.warn('No se pudo ocultar el calendario de seguimientos', e); }
+}
+/**
+ * Una sola vez: deja cada agenda solo en el correo de su usuario. Quita los recordatorios de la cuenta dueña en los
+ * eventos de otros usuarios (sin reenviar invitaciones) y pasa a su calendario principal los de sus propios leads.
+ * Corre sola en el informe diario; también se puede ejecutar a mano.
+ */
+function separarAgendasPorUsuario() {
+  const props = PropertiesService.getScriptProperties();
+  ocultarAgendaDueno_();
+  const dueno = normCorreo_(Session.getEffectiveUser().getEmail()), calVentas = calendario_().getId();
+  const lock = LockService.getScriptLock(); lock.waitLock(30000);
+  let n = 0, m = 0;
+  try {
+    leerLeads_().forEach(l => {
+      if (!l.eventId || l.eventCal) return;
+      try {
+        if (normCorreo_(l.comercial) === dueno) { Calendar.Events.move(calVentas, l.eventId, 'primary'); l.eventCal = 'primary'; m++; }
+        else { Calendar.Events.patch({ reminders: { useDefault: false, overrides: [] } }, calVentas, l.eventId, { sendUpdates: 'none' }); l.eventCal = 'ventas'; n++; }
+        escribirLead_(l, l._fila);
+      } catch (e) { console.warn(l.id, e); }
+    });
+    props.setProperty('AGENDAS_SEPARADAS', '1');
+    if (n || m) tocarVersion_();
+  } finally { lock.releaseLock(); }
+  return n + ' agenda(s) de otros usuarios sin avisos en la cuenta dueña · ' + m + ' propia(s) pasadas al calendario principal';
 }
 function telWa_(t) { let d = String(t || '').replace(/\D/g, ''); if (d.length === 10 && d.charAt(0) === '3') d = '57' + d; return d; }
 
@@ -1119,6 +1166,7 @@ function enviarInformeAhora_(u) {
  * (lunes a sábado; el lunes trae sábado y domingo), a cada supervisor con su equipo, y la agenda del día a cada comercial.
  */
 function informeDiarioAutomatico() {
+  if (PropertiesService.getScriptProperties().getProperty('AGENDAS_SEPARADAS') !== '1') { try { console.log(separarAgendasPorUsuario()); } catch (e) { console.warn('separarAgendasPorUsuario', e); } }
   if (Number(Utilities.formatDate(new Date(), CONFIG.ZONA, 'u')) === 7) return;   // domingo no (el lunes llega sábado + domingo)
   const leads = leerLeads_().map(limpio_), usuarios = leerUsuarios_(), activos = usuarios.filter(x => x.activo), hoy = hoyISO_();
   const cots = leerCotizaciones_().map(limpio_), per = periodoInforme_();
@@ -1169,6 +1217,7 @@ function configurarTodo() {
   console.log('Hoja: ' + ss.getUrl());
   console.log('Usuarios: ' + us.map(u => u.correo + ' (' + u.rol + ')').join(', '));
   console.log('Calendario: ' + calendario_().getName());
+  console.log(separarAgendasPorUsuario());
   console.log('Carpeta de cotizaciones: ' + carpetaCotizaciones_().getUrl());
   console.log(instalarDisparadores());
   tocarVersion_();
