@@ -26,7 +26,7 @@
  */
 
 // Versión del backend: la app avisa si la página espera una versión distinta
-const VERSION_BACKEND = '2026-12-08.1';
+const VERSION_BACKEND = '2026-12-08.2';
 
 const CONFIG = {
   EMPRESA: {
@@ -61,7 +61,7 @@ const CONFIG = {
   ENVIAR_AGENDA_COMERCIALES: true,   // cada comercial recibe sus seguimientos vencidos y del día
   // Informe "día vencido": cada mañana llegan las gestiones del día anterior (el lunes: sábado y domingo)
   CORREO_INFORME: 'ceo@specialcar.com.co',
-  CC_INFORME: [],                    // copias opcionales, p.ej. ['gerencia@specialcar.com.co']
+  CC_INFORME: ['gerente@specialcar.com.co'],   // copias del informe general (gerencia)
   RESUMEN_POR_COMERCIAL: true,       // gerencia recibe cada mañana un correo por comercial con su resumen (gestiones, embudo, cotizaciones/ventas y pendientes)
   CORREOS_RESUMEN_COMERCIAL: [],     // destinatarios de ese resumen; vacío = CONFIG.GERENCIA
   INFORME_A_SUPERVISORES: true,      // cada supervisor recibe el mismo informe solo con su equipo
