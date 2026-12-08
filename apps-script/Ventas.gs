@@ -26,7 +26,7 @@
  */
 
 // Versión del backend: la app avisa si la página espera una versión distinta
-const VERSION_BACKEND = '2026-12-04.1';
+const VERSION_BACKEND = '2026-12-08.1';
 
 const CONFIG = {
   EMPRESA: {
@@ -62,6 +62,8 @@ const CONFIG = {
   // Informe "día vencido": cada mañana llegan las gestiones del día anterior (el lunes: sábado y domingo)
   CORREO_INFORME: 'ceo@specialcar.com.co',
   CC_INFORME: [],                    // copias opcionales, p.ej. ['gerencia@specialcar.com.co']
+  RESUMEN_POR_COMERCIAL: true,       // gerencia recibe cada mañana un correo por comercial con su resumen (gestiones, embudo, cotizaciones/ventas y pendientes)
+  CORREOS_RESUMEN_COMERCIAL: [],     // destinatarios de ese resumen; vacío = CONFIG.GERENCIA
   INFORME_A_SUPERVISORES: true,      // cada supervisor recibe el mismo informe solo con su equipo
   DIAS_SIN_GESTION_ALERTA: 3         // leads activos sin gestión en N días aparecen en el resumen
 };
@@ -1077,7 +1079,8 @@ function periodoInforme_() {
   return { desde: f(desde), hasta: f(hasta) };
 }
 const fechaLoc_ = iso => iso ? Utilities.formatDate(new Date(iso), CONFIG.ZONA, 'yyyy-MM-dd') : '';
-function htmlInformeDia_(leads, cots, usuarios, per, titulo) {
+function htmlInformeDia_(leads, cots, usuarios, per, titulo, opc) {
+  opc = opc || {};
   const enP = iso => { const d = String(iso || '').length > 10 ? fechaLoc_(iso) : String(iso || ''); return d >= per.desde && d <= per.hasta; };
   const hoy = hoyISO_(), nom = c => (usuarios.filter(x => x.correo === c)[0] || {}).nombre || c;
   const gest = [], cambios = [];
@@ -1107,8 +1110,8 @@ function htmlInformeDia_(leads, cots, usuarios, per, titulo) {
     kpis_([[gest.length, 'Gestiones', '#e9eef8', '#2c4887'], [nuevos.length, 'Leads nuevos', '#eff6ff', '#1d4ed8'],
       [cotP.length + ' · ' + cop_(cotP.reduce((s, c) => s + (Number(c.total) || 0), 0)), 'Cotizaciones', '#fffbeb', '#92400e'],
       [ventas.length, 'Ventas', '#ecfdf5', '#047857'], [perdidos.length, 'Perdidos', '#fef2f2', '#b91c1c'], [descartados.length, 'Descartados', '#f3f4f6', '#4b5563']]) +
-    '<h2 style="' + S_.h2 + '">Por comercial</h2>' +
-    (porCom.length ? tabla_(['Comercial', 'Gestiones', 'Sin contacto', 'Leads nuevos', 'Cotizaciones', 'Ventas', 'Perdidos', 'Activos hoy', 'Vencidos hoy'], porCom, [1, 2, 3, 4, 5, 6, 7, 8]) : '<p style="' + S_.sub + '">Sin actividad en el periodo</p>') +
+    (opc.comercial ? htmlEmbudoComercial_(leads, hoy) : '<h2 style="' + S_.h2 + '">Por comercial</h2>' +
+    (porCom.length ? tabla_(['Comercial', 'Gestiones', 'Sin contacto', 'Leads nuevos', 'Cotizaciones', 'Ventas', 'Perdidos', 'Activos hoy', 'Vencidos hoy'], porCom, [1, 2, 3, 4, 5, 6, 7, 8]) : '<p style="' + S_.sub + '">Sin actividad en el periodo</p>')) +
     '<h2 style="' + S_.h2 + '">Resultados de las gestiones</h2><p style="font-size:12px">' + (Object.keys(porRes).sort((a, b) => porRes[b] - porRes[a]).map(k => esc_(k) + ': <b>' + porRes[k] + '</b>').join(' · ') || 'Ninguna gestión registrada') + '</p>' +
     '<h2 style="' + S_.h2 + '">Detalle de gestiones (' + gest.length + ')</h2>' +
     (gest.length ? tabla_(['Hora', 'Comercial', '# Lead', 'Prospecto', 'Vehículo', 'Medio', 'Resultado', 'Detalle', 'Próximo'], gest.map(x => [hora(x.g.fecha), esc_(nom(x.l.comercial)), '<b>' + esc_(x.l.id) + '</b>' + enlaceApp_(x.l.id), esc_(x.l.prospecto),
@@ -1123,7 +1126,53 @@ function htmlInformeDia_(leads, cots, usuarios, per, titulo) {
       esc_([c.vehiculo && c.vehiculo.marca, c.vehiculo && c.vehiculo.referencia].filter(String).join(' ')), esc_(c.formaPago || ''), cop_(c.total)]), [5]) : '') +
     '<h2 style="' + S_.h2 + '">Seguimientos vencidos al día de hoy (' + vencidos.length + ')</h2>' +
     (vencidos.length ? tabla_(['Fecha', '# Lead', 'Prospecto', 'Teléfono', 'Vehículo', 'Estado', 'Última gestión'], vencidos.slice(0, 80).map(l => filaAgenda_(l, hoy))) : '<p style="' + S_.sub + '">Ninguno</p>') +
+    (opc.comercial ? htmlPendientesComercial_(activos, hoy) : '') +
     '<p style="font-size:10px;color:#9ca3af;text-align:center;margin-top:24px">Informe automático día vencido — Seguimiento comercial · Confidencial</p></div>';
+}
+/** Resumen por comercial: cuántos leads tiene en cada estado (activos) y cerrados en los últimos 30 días. */
+function htmlEmbudoComercial_(leads, hoy) {
+  const hace30 = Utilities.formatDate(new Date(Date.now() - 30 * 864e5), CONFIG.ZONA, 'yyyy-MM-dd');
+  const filas = ESTADOS_.map(e => {
+    const k = e[0], cerrado = FINALES_.indexOf(k) >= 0;
+    const n = leads.filter(l => l.estado === k && (!cerrado || String(l.fechaCierre || l.fechaVenta || '').slice(0, 10) >= hace30)).length;
+    return [esc_(e[1]) + (cerrado ? ' <span style="color:#9ca3af">(últimos 30 días)</span>' : ''), n];
+  }).filter(f => f[1] > 0);
+  const act = leads.filter(esActivo_).length;
+  return '<h2 style="' + S_.h2 + '">Estado de su embudo (' + act + ' activos)</h2>' + (filas.length ? tabla_(['Estado', 'Leads'], filas, [1]) : '<p style="' + S_.sub + '">Sin leads asignados</p>');
+}
+/** Resumen por comercial: seguimientos de hoy y leads activos sin fecha. */
+function htmlPendientesComercial_(activos, hoy) {
+  const deHoy = activos.filter(l => l.fechaSeguimiento === hoy).sort((a, b) => String(a.horaSeguimiento || '').localeCompare(String(b.horaSeguimiento || '')));
+  const sinFecha = activos.filter(l => !l.fechaSeguimiento);
+  return '<h2 style="' + S_.h2 + '">Seguimientos para hoy (' + deHoy.length + ')</h2>' +
+    (deHoy.length ? tabla_(['Fecha', '# Lead', 'Prospecto', 'Teléfono', 'Vehículo', 'Estado', 'Última gestión'], deHoy.map(l => filaAgenda_(l, hoy))) : '<p style="' + S_.sub + '">Ninguno</p>') +
+    '<h2 style="' + S_.h2 + '">Leads activos sin fecha de seguimiento (' + sinFecha.length + ')</h2>' +
+    (sinFecha.length ? tabla_(['# Lead', 'Prospecto', 'Teléfono', 'Vehículo', 'Estado'], sinFecha.slice(0, 80).map(l => ['<b>' + esc_(l.id) + '</b>' + enlaceApp_(l.id), esc_(l.prospecto), esc_(l.telefono),
+      esc_([l.marca, l.referencia].filter(String).join(' ')), esc_(ESTADO_TXT_[l.estado] || l.estado)])) : '<p style="' + S_.sub + '">Ninguno</p>');
+}
+/** Gerencia: un correo por comercial (y supervisor con leads propios) con su resumen del día anterior. Devuelve cuántos se enviaron. */
+function enviarResumenesPorComercial_(leads, cots, usuarios, per) {
+  const para = (CONFIG.CORREOS_RESUMEN_COMERCIAL && CONFIG.CORREOS_RESUMEN_COMERCIAL.length ? CONFIG.CORREOS_RESUMEN_COMERCIAL : CONFIG.GERENCIA || []).map(normCorreo_).filter(Boolean);
+  if (!para.length) return 0;
+  const txtPer = per.desde === per.hasta ? fmt_(per.desde) : fmt_(per.desde) + ' al ' + fmt_(per.hasta);
+  let n = 0;
+  usuarios.filter(u => u.activo && (u.rol === 'comercial' || u.rol === 'supervisor')).forEach(u => {
+    const mis = leads.filter(l => l.comercial === u.correo);
+    if (!mis.length) return;
+    try {
+      const ids = {}; mis.forEach(l => ids[l.id] = true);
+      const misCots = cots.filter(c => ids[c.leadId]);
+      const html = htmlInformeDia_(mis, misCots, usuarios, per, 'Resumen diario — ' + (u.nombre || u.correo), { comercial: true });
+      const g = mis.reduce((s, l) => s + (l.seguimientos || []).filter(x => { const d = fechaLoc_(x.fecha); return d >= per.desde && d <= per.hasta && x.medio !== 'Cotización'; }).length, 0);
+      const venc = mis.filter(l => esActivo_(l) && l.fechaSeguimiento && l.fechaSeguimiento < hoyISO_()).length;
+      MailApp.sendEmail(para.join(','), '[RESUMEN COMERCIAL] ' + (u.nombre || u.correo) + ' · ' + txtPer + ' · ' + g + ' gestión(es) · ' + venc + ' vencido(s)',
+        'Resumen diario del comercial ' + (u.nombre || u.correo) + ' (' + txtPer + ').', {
+          htmlBody: html, name: CONFIG.NOMBRE_REMITENTE, replyTo: u.correo,
+          attachments: [pdf_(html, 'Resumen_' + String(u.nombre || u.correo).replace(/[^\wáéíóúñÁÉÍÓÚÑ]+/g, '_') + '_' + per.hasta)] });
+      n++;
+    } catch (e) { console.warn('Resumen comercial ' + u.correo, e); }
+  });
+  return n;
 }
 function csvGestiones_(leads, usuarios, per) {
   const nom = c => (usuarios.filter(x => x.correo === c)[0] || {}).nombre || c;
@@ -1176,6 +1225,10 @@ function informeDiarioAutomatico() {
       PropertiesService.getScriptProperties().setProperty('ULTIMO_INFORME', JSON.stringify({ fecha: new Date().toISOString(), para: CONFIG.CORREO_INFORME, desde: per.desde, hasta: per.hasta, gestiones: n })); }
     catch (e) { console.error('Informe CEO', e); PropertiesService.getScriptProperties().setProperty('ULTIMO_INFORME_ERROR', new Date().toISOString() + ' ' + (e.message || e)); }
   }
+  if (CONFIG.RESUMEN_POR_COMERCIAL) {
+    try { const n = enviarResumenesPorComercial_(leads, cots, usuarios, per); PropertiesService.getScriptProperties().setProperty('ULTIMO_RESUMEN_COMERCIAL', JSON.stringify({ fecha: new Date().toISOString(), correos: n })); }
+    catch (e) { console.error('Resúmenes por comercial', e); }
+  }
   if (CONFIG.INFORME_A_SUPERVISORES) activos.filter(u => u.rol === 'supervisor').forEach(u => {
     try { const alc = alcance_(u, usuarios); const mis = leads.filter(l => alc[l.comercial]); if (!mis.length) return; const ids = {}; mis.forEach(l => ids[l.id] = true);
       enviarInformeDia_(u.correo, [], mis, cots.filter(c => ids[c.leadId]), usuarios, per, 'Informe de gestiones — equipo de ' + u.nombre); }
@@ -1226,6 +1279,10 @@ function configurarTodo() {
 function probarCorreos() {
   const yo = usuarioPorCorreo_(Session.getEffectiveUser().getEmail());
   console.log(JSON.stringify(enviarInformeAhora_(yo)));
+}
+/** Prueba manual: envía ya mismo a gerencia el resumen de cada comercial. */
+function probarResumenesComercial() {
+  console.log(enviarResumenesPorComercial_(leerLeads_().map(limpio_), leerCotizaciones_().map(limpio_), leerUsuarios_(), periodoInforme_()) + ' resumen(es) enviados a ' + ((CONFIG.CORREOS_RESUMEN_COMERCIAL || []).length ? CONFIG.CORREOS_RESUMEN_COMERCIAL : CONFIG.GERENCIA).join(', '));
 }
 /** Prueba manual: envía ya mismo el informe día vencido a CONFIG.CORREO_INFORME. */
 function probarInformeCEO() {
