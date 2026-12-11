@@ -21,7 +21,7 @@ const GOOGLE_CLIENT_ID = '820863349253-ih6mgrjnksm2rjlrg08597bk8c1umcmn.apps.goo
 let EMPRESA = { nombre: 'Special Car', nit: '', direccion: '', ciudad: 'Bogotá D.C.', telefono: '', correo: '', web: '' };
 let VALIDEZ_COTIZACION = 8;
 // Versión de apps-script/Ventas.gs que espera esta página
-const VERSION_BACKEND_ESPERADA = '2026-12-11.2';
+const VERSION_BACKEND_ESPERADA = '2026-12-11.3';
 let _avisoVersion = false;
 
 // ===== CATÁLOGOS =====

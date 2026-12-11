@@ -241,7 +241,7 @@ function abrirFormLead(id) {
       <div class="form-group"><label>Estado</label><select id="lf_estado" onchange="marcarVehiculoObligatorio()" ${id ? 'disabled title="Cámbialo desde la ficha o la tabla para que quede en el historial"' : ''}>${estadosDe(lineaDe(l)).filter(e => !FINALES.includes(e.k) || l.estado === e.k).map(e => `<option value="${e.k}" ${e.k === l.estado ? 'selected' : ''}>${esc(e.t)}</option>`).join('')}</select></div>
       <div class="form-group"><label>Fecha de seguimiento ${esActivo(l) ? '*' : ''}</label><input id="lf_fseg" type="date" value="${esc(l.fechaSeguimiento || '')}"/></div>
       <div class="form-group"><label>Hora (opcional)</label><input id="lf_hseg" type="time" value="${esc(l.horaSeguimiento || '')}"/></div>
-      ${esAdmin() ? `<div class="form-group"><label>Comercial asignado</label><select id="lf_comercial">${id ? '' : '<option value="auto">🔄 Automático por turno (según la línea)</option>'}${coms.map(u => `<option value="${esc(u.correo)}" ${id && u.correo === l.comercial ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select></div>` : ''}
+      ${esAdmin() ? `<div class="form-group"><label>Comercial asignado</label><select id="lf_comercial">${coms.map(u => `<option value="${esc(u.correo)}" ${u.correo === l.comercial ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select></div>` : ''}
     </div>
     <div class="form-group" style="margin-top:12px"><label>Observaciones</label><textarea id="lf_obs" rows="2" placeholder="Necesidad, color preferido, presupuesto, quién decide la compra…">${esc(l.observaciones || '')}</textarea></div>
     <p class="nota-cal">📅 La fecha de seguimiento se agenda en ${veEquipo() ? 'el calendario del comercial asignado' : 'tu calendario'} (invitación a ${esc(esAdmin() ? 'su' : 'tu')} correo) con recordatorio.${MODO_DEMO ? ' <b>En modo demo</b> usa el botón 📅 de la agenda para agregarlo.' : ''}</p>`,
@@ -508,7 +508,7 @@ function abrirCargaBase() {
     <div class="form-grid">
       <div class="form-group"><label>Archivo *</label><input type="file" id="cb_archivo" accept=".xlsx,.xls,.csv" onchange="leerBaseLeads(this)"/></div>
       <div class="form-group"><label>Línea *</label><select id="cb_linea">${Object.entries(LINEAS).map(([k, t]) => `<option value="${k}" ${k === (['usados', 'taller'].includes(lineaVista()) ? lineaVista() : 'nuevos') ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      ${veEquipo() ? `<div class="form-group"><label>Asignar a</label><select id="cb_comercial"><option value="auto">🔄 Repartir por turno entre quienes atienden la línea</option>${coms.map(u => `<option value="${esc(u.correo)}" ${u.correo === S.usuario.correo ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select></div>` : ''}
+      ${veEquipo() ? `<div class="form-group"><label>Asignar a</label><select id="cb_comercial">${coms.map(u => `<option value="${esc(u.correo)}" ${u.correo === S.usuario.correo ? 'selected' : ''}>${esc(u.nombre)}</option>`).join('')}</select></div>` : ''}
     </div>
     <div id="cb_prev"></div>`,
     `<button class="btn btn-primary-dark" id="cb_btn" disabled onclick="confirmarCargaBase(this)">Crear leads</button>`, 'modal-lg');

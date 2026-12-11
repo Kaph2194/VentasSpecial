@@ -26,7 +26,7 @@
  */
 
 // Versión del backend: la app avisa si la página espera una versión distinta
-const VERSION_BACKEND = '2026-12-11.2';
+const VERSION_BACKEND = '2026-12-11.3';
 
 const CONFIG = {
   EMPRESA: {
@@ -596,7 +596,10 @@ function guardarLead_(u, lead) {
       if (!lead.id) lead.id = 'L-' + pad_(siguiente_('LEAD'), 4);
       lead.creado = ahora; lead.creadoPor = u.correo;
       if (u.rol === 'comercial' || !lead.comercial) lead.comercial = u.correo;
-      else if (lead.comercial === 'auto') { const t = {}; lead.comercial = siguienteEnTurno_(lead.linea, usuarios, alc, t); guardarTurnos_(t); }
+      else if (lead.comercial === 'auto') {
+        if (!u.sistema) lead.comercial = u.correo;   // el turno es solo para lo que entra de Meta
+        else { const t = {}; lead.comercial = siguienteEnTurno_(lead.linea, usuarios, alc, t); guardarTurnos_(t); }
+      }
       lead.historial = lead.historial || [];
       if (!lead.historial.length) lead.historial.push({ id: 'H-' + Utilities.getUuid().slice(0, 8), fecha: ahora, de: '', a: lead.estado, nota: 'Lead creado', usuario: u.correo });
     }
@@ -666,8 +669,10 @@ function importarLeads_(u, filas, comercial, linea) {
   if (filas.length > 500) throw new Error('Máximo 500 leads por carga');
   const usuarios = leerUsuarios_(), alc = alcance_(u, usuarios);
   linea = LINEAS_[linea] ? linea : 'nuevos';
-  // 'auto' = reparto por turno entre quienes atienden la línea (solo supervisor, gerencia o admin)
-  const auto = comercial === 'auto' && u.rol !== 'comercial';
+  // La base que sube cada comercial es suya (supervisor/gerencia pueden elegir a quién). El reparto por turno
+  // solo se usa con los leads que entran de Meta (u.sistema = proceso automático de ingreso).
+  const auto = comercial === 'auto' && !!u.sistema;
+  if (comercial === 'auto' && !auto) comercial = '';
   comercial = auto ? '' : normCorreo_(u.rol === 'comercial' || !comercial ? u.correo : comercial);
   const porCorreo = {}; usuarios.forEach(x => porCorreo[x.correo] = x);
   if (!auto) {
