@@ -21,7 +21,7 @@ const GOOGLE_CLIENT_ID = '820863349253-ih6mgrjnksm2rjlrg08597bk8c1umcmn.apps.goo
 let EMPRESA = { nombre: 'Special Car', nit: '', direccion: '', ciudad: 'Bogotá D.C.', telefono: '', correo: '', web: '' };
 let VALIDEZ_COTIZACION = 8;
 // Versión de apps-script/Ventas.gs que espera esta página
-const VERSION_BACKEND_ESPERADA = '2026-12-11.3';
+const VERSION_BACKEND_ESPERADA = '2026-12-11.4';
 let _avisoVersion = false;
 
 // ===== CATÁLOGOS =====
@@ -600,3 +600,72 @@ document.addEventListener('DOMContentLoaded', () => {
   document.addEventListener('focusout', () => setTimeout(() => { if (_renderPendiente) refrescarVista(); }, 300));
   window.addEventListener('hashchange', abrirDesdeHash);
 });
+
+
+// ===== CONEXIÓN CON META (gerencia / administrador) =====
+// El token se pega aquí una sola vez y queda guardado en el servidor (propiedades del script); nunca vuelve a la página.
+let _meta = null;
+async function abrirMeta() {
+  abrirModal('🔗 Conexión con Meta (Facebook / Instagram)', '<div class="cell-n" style="padding:20px">Consultando…</div>', '', 'modal-lg');
+  try { _meta = await api('metaEstado', {}); pintarMeta(); } catch (e) { $('modalContenido').innerHTML = `<p class="txt-error">${esc(e.message)}</p>`; }
+}
+function pintarMeta(forms) {
+  const m = _meta, r = m.resumen || {}, ult = r.ultimaSincronizacion;
+  const estado = r.conectado ? `<span class="st st-entregado">● Conectado</span> a la página <b>${esc(m.paginaNombre || m.paginaId)}</b> · ${r.formularios} formulario(s) activos${m.programado ? ' · revisa cada 10 min' : ''}`
+    : '<span class="st st-perdido">● Sin conectar</span>';
+  $('modalContenido').innerHTML = `
+    <div class="meta-estado">${estado}${ult ? `<br><span class="td-sub">Última revisión: ${fmtFH(ult.fecha)} · ${ult.creados} lead(s) nuevos${ult.omitidos ? ` · ${ult.omitidos} repetidos` : ''}</span>` : ''}
+      ${r.ultimoError ? `<div class="txt-error" style="margin-top:6px">⚠ ${esc(r.ultimoError)}</div>` : ''}</div>
+    <div class="form-sect">1 · Página y token</div>
+    <div class="form-grid">
+      <div class="form-group"><label>ID de la página de Facebook *</label><input id="mt_pagina" inputmode="numeric" value="${esc(m.paginaId || '')}" placeholder="Ej: 104512345678901"/></div>
+      <div class="form-group"><label>Token del usuario del sistema ${m.tokenGuardado ? '<span class="txt-v">✓ guardado</span>' : '*'}</label>
+        <input id="mt_token" type="password" autocomplete="off" placeholder="${m.tokenGuardado ? 'Déjalo vacío para conservar el actual' : 'Pega aquí el token (EAA…)'}"/></div>
+    </div>
+    <p class="nota-cal">El token queda guardado en privado en el proyecto de Apps Script de la cuenta dueña (no en la hoja ni en el código) y nunca se vuelve a mostrar. Permisos que necesita: <code>leads_retrieval</code>, <code>pages_show_list</code>, <code>pages_read_engagement</code>, <code>pages_manage_ads</code> y <code>ads_read</code>.</p>
+    <button class="btn btn-sm btn-primary-dark" onclick="guardarMeta(this)">💾 Guardar y probar conexión</button>
+    <div class="form-sect" style="margin-top:16px">2 · Formularios y línea de cada uno</div>
+    <p class="td-sub" style="margin-top:0">Cada formulario activo trae sus leads cada 10 minutos y los reparte por turno entre quienes atienden esa línea. Al activar uno, se traen los leads <b>desde ese momento</b> (para no duplicar bases ya cargadas).</p>
+    <div id="mt_forms">${forms ? tablaFormsMeta(forms) : (r.conectado || m.paginaId ? '<button class="btn btn-sm btn-outline-dark" onclick="verFormsMeta(this)">Ver formularios de la página</button>' : '<span class="cell-n">Primero guarda la página y el token.</span>')}</div>
+    ${r.conectado ? `<div class="form-sect" style="margin-top:16px">3 · Traer ahora</div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center"><button class="btn btn-sm btn-outline-dark" onclick="traerMeta(0,this)">⟳ Revisar leads nuevos ya</button>
+      <button class="btn btn-sm btn-outline-dark" onclick="traerMeta(1,this)">Traer las últimas 24 horas</button><button class="btn btn-sm btn-outline-dark" onclick="traerMeta(7,this)">Traer los últimos 7 días</button>
+      <span class="td-sub">Los teléfonos que ya existen no se duplican.</span></div><div id="mt_res" style="margin-top:8px"></div>` : ''}`;
+}
+function tablaFormsMeta(forms) {
+  if (!forms.length) return '<span class="cell-n">La página no tiene formularios.</span>';
+  return `<table class="tabla-mini"><thead><tr><th>Formulario</th><th>Estado</th><th>Leads</th><th>Línea</th></tr></thead><tbody>${forms.map(f => `<tr>
+    <td><b>${esc(f.nombre)}</b><br><span class="td-sub">${esc(f.id)}</span></td><td>${esc(f.estado || '')}</td><td>${f.leads ?? ''}</td>
+    <td><select class="mt_ln" data-id="${esc(f.id)}" data-nombre="${esc(f.nombre)}"><option value="ignorar">No traer</option>${Object.entries(LINEAS).map(([k, t]) => `<option value="${k}" ${f.linea === k ? 'selected' : ''}>${t}</option>`).join('')}</select></td></tr>`).join('')}</tbody></table>
+    <button class="btn btn-sm btn-primary-dark" style="margin-top:8px" onclick="guardarFormsMeta(this)">💾 Guardar formularios</button>`;
+}
+async function guardarMeta(btn) {
+  const config = { paginaId: $('mt_pagina').value.trim() }; const tok = $('mt_token').value.trim(); if (tok) config.token = tok;
+  if (!config.paginaId) { mostrarToast('Escribe el ID de la página', 'error'); return; }
+  if (!tok && !_meta.tokenGuardado) { mostrarToast('Pega el token', 'error'); return; }
+  await conEspera(btn, async () => {
+    try { _meta = await api('metaGuardar', { config }); mostrarToast(`✅ Conectado a ${_meta.paginaNombre || 'la página'}`, 'success'); pintarMeta(); verFormsMeta(); }
+    catch (e) { mostrarToast(e.message, 'error'); }
+  });
+}
+async function verFormsMeta(btn) {
+  const hacer = async () => { try { const r = await api('metaFormularios', {}); pintarMeta(r.formularios); } catch (e) { $('mt_forms').innerHTML = `<p class="txt-error">${esc(e.message)}</p>`; } };
+  if (btn) await conEspera(btn, hacer); else await hacer();
+}
+async function guardarFormsMeta(btn) {
+  const formularios = {}; document.querySelectorAll('.mt_ln').forEach(s => formularios[s.dataset.id] = { nombre: s.dataset.nombre, linea: s.value });
+  await conEspera(btn, async () => {
+    try { _meta = await api('metaGuardar', { config: { formularios } }); mostrarToast('Formularios guardados', 'success'); verFormsMeta(); }
+    catch (e) { mostrarToast(e.message, 'error'); }
+  });
+}
+async function traerMeta(dias, btn) {
+  await conEspera(btn, async () => {
+    try {
+      const r = await api('metaTraerAhora', { dias });
+      if (!r.ok) throw new Error(r.error || 'No se pudo revisar');
+      $('mt_res').innerHTML = `<div class="meta-estado">✅ ${r.creados} lead(s) nuevos${r.descartados ? ` (${r.descartados} descartados por reporte)` : ''}${r.omitidos ? ` · ${r.omitidos} ya existían` : ''}${Object.keys(r.asignados || {}).length ? '<br>Asignados: ' + Object.entries(r.asignados).map(([n, c]) => `${esc(n)}: ${c}`).join(' · ') : ''}</div>`;
+      sincronizar(true);
+    } catch (e) { mostrarToast(e.message, 'error'); }
+  });
+}

@@ -26,7 +26,7 @@
  */
 
 // Versión del backend: la app avisa si la página espera una versión distinta
-const VERSION_BACKEND = '2026-12-11.3';
+const VERSION_BACKEND = '2026-12-11.4';
 
 const CONFIG = {
   EMPRESA: {
@@ -159,6 +159,10 @@ function doPost(e) {
       case 'obtenerDocumento':   return json_(obtenerDocumento_(u, p.leadId, p.tipo));
       case 'guardarUsuario':     return json_(guardarUsuario_(u, p.usuario));
       case 'guardarPlantillas':  return json_(guardarPlantillas_(u, p.plantillas));
+      case 'metaEstado':         return json_(metaEstado_(u));
+      case 'metaGuardar':        return json_(metaGuardar_(u, p.config));
+      case 'metaFormularios':    return json_(metaFormularios_(u));
+      case 'metaTraerAhora':     return json_(metaTraerAhora_(u, p.dias));
       case 'enviarInforme':      return json_(enviarInformeAhora_(u));
       default: return json_({ error: 'accion desconocida: ' + p.accion });
     }
@@ -174,6 +178,7 @@ function estadoServicio_() {
   try { ult = JSON.parse(props.getProperty('ULTIMO_INFORME') || 'null'); } catch (e) {}
   const disp = ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'informeDiarioAutomatico').length;
   return { ok: true, empresa: CONFIG.EMPRESA.nombre, version: VERSION_BACKEND, registro: CONFIG.PERMITIR_REGISTRO, google: !!CONFIG.GOOGLE_CLIENT_ID,
+    meta: metaResumen_(),
     informeAutomatico: { programado: disp > 0, hora: CONFIG.HORA_AGENDA + ':00', zona: CONFIG.ZONA, ultimoEnvio: ult ? ult.fecha : null, periodo: ult ? ult.desde + ' a ' + ult.hasta : null, gestiones: ult ? ult.gestiones : null, ultimoError: err || null } };
 }
 function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
@@ -689,6 +694,7 @@ function importarLeads_(u, filas, comercial, linea) {
     todos.forEach(l => { const k = tel10(l.telefono); if (k) vistos[k] = l; });
     const ahora = new Date().toISOString(), hoy = hoyISO_();
     const nuevos = [];
+    var nuevosRet = nuevos;
     filas.forEach((f, i) => {
       const fila = f && f.fila || i + 2;
       const prospecto = t(f && f.prospecto, 80), telefono = t(f && f.telefono, 25);
@@ -705,10 +711,10 @@ function importarLeads_(u, filas, comercial, linea) {
       asignados[asignado] = (asignados[asignado] || 0) + (reportado ? 0 : 1);
       const lead = { id: 'L-' + pad_(siguiente_('LEAD'), 4), estado: estado, linea: ln, prospecto: prospecto, telefono: telefono, correo: t(f.correo, 120).toLowerCase(),
         ciudad: t(f.ciudad, 60), origen: t(f.origen, 60) || 'Formulario', marca: t(f.marca, 40), referencia: t(f.referencia, 60), formaPago: 'Por definir',
-        observaciones: t(f.observaciones, 1000), calificacion: cal,
+        observaciones: t(f.observaciones, 1000), calificacion: cal, meta: f.meta && typeof f.meta === 'object' ? f.meta : undefined,
         fechaLead: hoy, fechaContacto: '', fechaSeguimiento: '', horaSeguimiento: '', comercial: asignado, nombreComercial: porCorreo[asignado].nombre,
         creado: ahora, creadoPor: u.correo, actualizado: ahora, actualizadoPor: u.correo, nCotizaciones: 0, importado: hoy, seguimientos: [],
-        historial: [{ id: 'H-' + Utilities.getUuid().slice(0, 8), fecha: ahora, de: '', a: estado, nota: 'Lead creado desde la base cargada' + (f.archivo ? ' (' + t(f.archivo, 80) + ')' : '') + (reportado ? ' · Descartado: ' + MOTIVO_REPORTADO_ : ''), usuario: u.correo }] };
+        historial: [{ id: 'H-' + Utilities.getUuid().slice(0, 8), fecha: ahora, de: '', a: estado, nota: (f.meta ? 'Lead recibido de Meta' + (f.meta.formulario ? ' · formulario ' + t(f.meta.formulario, 80) : '') + (f.meta.campana ? ' · campaña ' + t(f.meta.campana, 80) : '') : 'Lead creado desde la base cargada' + (f.archivo ? ' (' + t(f.archivo, 80) + ')' : '')) + (reportado ? ' · Descartado: ' + MOTIVO_REPORTADO_ : ''), usuario: u.correo }] };
       if (reportado) { lead.motivoDescarte = MOTIVO_REPORTADO_; lead.fechaCierre = hoy; descartados++; }
       vistos[tel10(telefono)] = { id: '', prospecto: prospecto };
       nuevos.push(lead); creados.push(lead.id);
@@ -723,7 +729,7 @@ function importarLeads_(u, filas, comercial, linea) {
     }
     if (auto) guardarTurnos_(turnos);
   } finally { lock.releaseLock(); }
-  return { ok: true, creados: creados, omitidos: omitidos, descartados: descartados, comercial: comercial || 'auto', linea: linea,
+  return { ok: true, creados: creados, omitidos: omitidos, descartados: descartados, comercial: comercial || 'auto', linea: linea, nuevos: nuevosRet,
     asignados: Object.keys(asignados).filter(k => asignados[k]).map(k => ({ correo: k, nombre: porCorreo[k].nombre, leads: asignados[k] })) };
 }
 
@@ -1342,6 +1348,175 @@ function asegurarDisparador_() {
     props.setProperty(clave, new Date().toISOString());
     return true;
   } catch (e) { console.warn('No se pudo instalar el disparador', e); return false; }
+}
+// =====================================================================
+// META (Facebook / Instagram): ingreso automático de los leads de los formularios
+// El token del usuario del sistema y la configuración viven en las propiedades del script (nunca en el código ni en la hoja).
+// Cada formulario se asocia a una línea (nuevos, usados, taller) o se ignora; cada 10 minutos se traen los leads nuevos,
+// se reparten por turno entre quienes atienden la línea y se guarda el ID del lead, la campaña, el conjunto y el anuncio.
+// =====================================================================
+const META_API_ = 'https://graph.facebook.com/v25.0/';
+function metaConfig_() {
+  let c = {}; try { c = JSON.parse(PropertiesService.getScriptProperties().getProperty('META_CONFIG') || '{}'); } catch (e) {}
+  c.formularios = c.formularios || {}; c.desde = c.desde || {};
+  return c;
+}
+function metaGuardarConfig_(c) { PropertiesService.getScriptProperties().setProperty('META_CONFIG', JSON.stringify(c)); }
+function metaToken_() { return PropertiesService.getScriptProperties().getProperty('META_TOKEN') || ''; }
+function metaGet_(ruta, params) {
+  const tok = metaToken_(); if (!tok) throw new Error('Falta el token de Meta');
+  const q = Object.keys(params || {}).map(k => k + '=' + encodeURIComponent(typeof params[k] === 'string' ? params[k] : JSON.stringify(params[k]))).join('&');
+  const url = /^https:/.test(ruta) ? ruta : META_API_ + ruta + (q ? '?' + q : '');
+  const r = UrlFetchApp.fetch(url, { muteHttpExceptions: true, headers: { Authorization: 'Bearer ' + tok } });
+  let d = {}; try { d = JSON.parse(r.getContentText() || '{}'); } catch (e) {}
+  if (r.getResponseCode() >= 400 || d.error) {
+    const m = d.error ? (d.error.message || '') + (d.error.code ? ' (código ' + d.error.code + ')' : '') : 'HTTP ' + r.getResponseCode();
+    throw new Error('Meta: ' + m);
+  }
+  return d;
+}
+function metaResumen_() {
+  const c = metaConfig_(), props = PropertiesService.getScriptProperties();
+  let ult = null; try { ult = JSON.parse(props.getProperty('META_ULTIMA') || 'null'); } catch (e) {}
+  return { conectado: !!metaToken_() && !!c.paginaId, pagina: c.paginaNombre || '', formularios: Object.keys(c.formularios).filter(k => c.formularios[k].linea && c.formularios[k].linea !== 'ignorar').length,
+    ultimaSincronizacion: ult, ultimoError: props.getProperty('META_ERROR') || null };
+}
+function metaEstado_(u) {
+  if (!gestionaUsuarios_(u)) throw new Error('Solo gerencia o un administrador');
+  const c = metaConfig_();
+  return { ok: true, tokenGuardado: !!metaToken_(), paginaId: c.paginaId || '', paginaNombre: c.paginaNombre || '', formularios: c.formularios,
+    resumen: metaResumen_(), programado: ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'sincronizarMeta') };
+}
+/** Guarda token (solo si viene), ID de página y la línea de cada formulario. El token nunca se devuelve. */
+function metaGuardar_(u, cfg) {
+  if (!gestionaUsuarios_(u)) throw new Error('Solo gerencia o un administrador');
+  cfg = cfg || {};
+  const props = PropertiesService.getScriptProperties(), c = metaConfig_();
+  if (cfg.token !== undefined && String(cfg.token).trim()) {
+    const tok = String(cfg.token).trim();
+    if (!/^[A-Za-z0-9_\-|.]{40,}$/.test(tok)) throw new Error('El token no parece válido (cópialo completo)');
+    props.setProperty('META_TOKEN', tok);
+  }
+  if (cfg.borrarToken) { props.deleteProperty('META_TOKEN'); }
+  if (cfg.paginaId !== undefined) {
+    const pid = String(cfg.paginaId).replace(/\D/g, '');
+    if (cfg.paginaId && !pid) throw new Error('El ID de la página debe ser numérico');
+    c.paginaId = pid;
+  }
+  if (cfg.formularios && typeof cfg.formularios === 'object') Object.keys(cfg.formularios).forEach(id => {
+    const f = cfg.formularios[id] || {}, ln = LINEAS_[f.linea] ? f.linea : 'ignorar';
+    const antes = c.formularios[id] || {};
+    c.formularios[id] = { nombre: String(f.nombre || antes.nombre || '').slice(0, 120), linea: ln };
+    // al activar un formulario se traen solo los leads desde ese momento (para no duplicar bases ya cargadas a mano)
+    if (ln !== 'ignorar' && (!antes.linea || antes.linea === 'ignorar') && !c.desde[id]) c.desde[id] = Math.floor(Date.now() / 1000);
+  });
+  if (metaToken_() && c.paginaId) {
+    const pg = metaGet_(c.paginaId, { fields: 'id,name' });
+    c.paginaNombre = pg.name || '';
+  }
+  metaGuardarConfig_(c);
+  if (metaToken_() && c.paginaId) instalarDisparadorMeta_();
+  props.deleteProperty('META_ERROR');
+  return metaEstado_(u);
+}
+/** Lista los formularios de la página (para asignarles línea). */
+function metaFormularios_(u) {
+  if (!gestionaUsuarios_(u)) throw new Error('Solo gerencia o un administrador');
+  const c = metaConfig_(); if (!c.paginaId) throw new Error('Falta el ID de la página');
+  let d = metaGet_(c.paginaId + '/leadgen_forms', { fields: 'id,name,status,leads_count,created_time', limit: '100' }), lista = d.data || [];
+  while (d.paging && d.paging.next && lista.length < 500) { d = metaGet_(d.paging.next); lista = lista.concat(d.data || []); }
+  return { ok: true, formularios: lista.map(f => ({ id: f.id, nombre: f.name, estado: f.status, leads: f.leads_count, creado: f.created_time,
+    linea: (c.formularios[f.id] || {}).linea || '' })) };
+}
+function instalarDisparadorMeta_() {
+  if (ScriptApp.getProjectTriggers().some(t => t.getHandlerFunction() === 'sincronizarMeta')) return;
+  ScriptApp.newTrigger('sincronizarMeta').timeBased().everyMinutes(10).create();
+}
+/** Gerencia/admin: traer ya (opcional: los últimos N días, máx. 30; los teléfonos repetidos no se duplican). */
+function metaTraerAhora_(u, dias) {
+  if (!gestionaUsuarios_(u)) throw new Error('Solo gerencia o un administrador');
+  return sincronizarMeta(Math.min(30, Math.max(0, Number(dias) || 0)));
+}
+/** Disparador cada 10 minutos (también se puede ejecutar a mano desde el editor). */
+function sincronizarMeta(dias) {
+  const props = PropertiesService.getScriptProperties(), c = metaConfig_();
+  if (!metaToken_() || !c.paginaId) return { ok: false, error: 'Meta no está configurado' };
+  const activos = Object.keys(c.formularios).filter(id => LINEAS_[c.formularios[id].linea]);
+  const res = { ok: true, fecha: new Date().toISOString(), creados: 0, omitidos: 0, descartados: 0, porFormulario: [], asignados: {} };
+  try {
+    const ahora = Math.floor(Date.now() / 1000);
+    const vistosMeta = {}; leerLeads_().forEach(l => { if (l.meta && l.meta.id) vistosMeta[l.meta.id] = true; });
+    const dueno = leerUsuarios_().filter(x => x.correo === normCorreo_(Session.getEffectiveUser().getEmail()))[0] || { correo: normCorreo_(Session.getEffectiveUser().getEmail()), nombre: 'Meta', rol: 'admin' };
+    const sistema = Object.assign({}, dueno, { rol: 'admin', sistema: true });
+    activos.forEach(id => {
+      const f = c.formularios[id];
+      const desde = dias ? ahora - dias * 86400 : (c.desde[id] || ahora);
+      let d = metaGet_(id + '/leads', { fields: 'id,created_time,field_data,ad_id,ad_name,adset_id,adset_name,campaign_id,campaign_name,form_id,platform,is_organic',
+        filtering: [{ field: 'time_created', operator: 'GREATER_THAN', value: desde }], limit: '100' });
+      let leads = d.data || [];
+      while (d.paging && d.paging.next && leads.length < 2000) { d = metaGet_(d.paging.next); leads = leads.concat(d.data || []); }
+      leads = leads.filter(x => !vistosMeta[x.id]).sort((a, b) => String(a.created_time).localeCompare(String(b.created_time)));
+      let maxTs = c.desde[id] || desde;
+      leads.forEach(x => { const ts = Math.floor(new Date(x.created_time).getTime() / 1000); if (ts > maxTs) maxTs = ts; });
+      if (leads.length) {
+        const r = importarLeads_(sistema, leads.map((x, i) => metaAFila_(x, f, i)), 'auto', f.linea);
+        res.creados += r.creados.length; res.omitidos += r.omitidos.length; res.descartados += r.descartados || 0;
+        (r.asignados || []).forEach(a => res.asignados[a.nombre] = (res.asignados[a.nombre] || 0) + a.leads);
+        res.porFormulario.push({ formulario: f.nombre, linea: f.linea, creados: r.creados.length, omitidos: r.omitidos.length });
+        avisarLeadsMeta_(r.nuevos || []);
+      }
+      if (!dias) c.desde[id] = maxTs;
+    });
+    metaGuardarConfig_(c);
+    props.setProperty('META_ULTIMA', JSON.stringify({ fecha: res.fecha, creados: res.creados, omitidos: res.omitidos }));
+    props.deleteProperty('META_ERROR');
+  } catch (e) {
+    props.setProperty('META_ERROR', new Date().toISOString() + ' · ' + (e && e.message || e));
+    console.error('sincronizarMeta', e);
+    return { ok: false, error: String(e && e.message || e) };
+  }
+  return res;
+}
+/** Convierte un lead de Meta en una fila para importarLeads_ (mismas reglas que la carga del Excel). */
+function metaAFila_(x, form, i) {
+  const campo = {}; (x.field_data || []).forEach(fd => campo[String(fd.name || '').toLowerCase()] = (fd.values || []).join(', '));
+  const limpia = v => String(v || '').replace(/_/g, ' ').replace(/\s+/g, ' ').trim();
+  const nombre = campo.full_name || [campo.first_name, campo.last_name].filter(Boolean).join(' ') || campo.nombre || campo['nombre completo'] || '';
+  const tel = String(campo.phone_number || campo.telefono || campo['número de teléfono'] || '').replace(/\D/g, '').replace(/^57(?=\d{10}$)/, '');
+  const calificacion = { formulario: form.nombre }, obs = ['Formulario: ' + form.nombre];
+  const normales = ['full_name', 'first_name', 'last_name', 'phone_number', 'email', 'city', 'nombre', 'telefono'];
+  Object.keys(campo).forEach(k => {
+    if (normales.indexOf(k) >= 0) return;
+    const v = limpia(campo[k]), vt = /^s[ií]$/i.test(v) ? 'Sí' : /^no$/i.test(v) ? 'No' : v;
+    if (!v) return;
+    const p = limpia(k).replace(/^¿/, '').replace(/\?$/, '');
+    if (/reporte|centrales/i.test(k)) calificacion.reporteNegativo = vt;
+    else if (/ingreso/i.test(k)) calificacion.ingresos = vt;
+    else if (/cuota|inicial/i.test(k)) calificacion.cuotaInicial = vt;
+    obs.push(p.charAt(0).toUpperCase() + p.slice(1) + '? ' + vt);
+  });
+  const plat = String(x.platform || '').toLowerCase();
+  const origen = { fb: 'Facebook', facebook: 'Facebook', ig: 'Instagram', instagram: 'Instagram', an: 'Audience Network (Meta)', msg: 'Facebook', messenger: 'Facebook', wa: 'WhatsApp' }[plat] || 'Formulario';
+  if (x.campaign_name) obs.push('Campaña: ' + x.campaign_name + (x.ad_name ? ' · Anuncio: ' + x.ad_name : ''));
+  const ciudad = limpia(campo.city || campo.ciudad || '');
+  return { fila: i + 1, prospecto: limpia(nombre).toLowerCase().split(' ').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '), telefono: tel, correo: campo.email || '',
+    ciudad: ciudad ? ciudad.charAt(0).toUpperCase() + ciudad.slice(1).toLowerCase() : '', origen: origen, calificacion: calificacion, observaciones: obs.join(' · '),
+    meta: { id: x.id, fecha: x.created_time, formularioId: x.form_id || '', formulario: form.nombre, campanaId: x.campaign_id || '', campana: x.campaign_name || '',
+      conjunto: x.adset_name || '', anuncioId: x.ad_id || '', anuncio: x.ad_name || '', plataforma: plat, organico: !!x.is_organic } };
+}
+/** Aviso por correo al comercial que recibe el lead de Meta (para que haga la primera gestión de inmediato). */
+function avisarLeadsMeta_(leads) {
+  const porCom = {}; leads.filter(l => l.estado === 'nuevo').forEach(l => (porCom[l.comercial] = porCom[l.comercial] || []).push(l));
+  Object.keys(porCom).forEach(correo => {
+    try {
+      const ls = porCom[correo];
+      const html = '<div style="font-family:Arial,sans-serif;font-size:14px;color:#1f2937"><h2 style="color:#2C4887;margin:0 0 8px">Nuevo' + (ls.length > 1 ? 's' : '') + ' lead' + (ls.length > 1 ? 's' : '') + ' de Meta para ti</h2>' +
+        '<p>Envía el <b>mensaje inicial</b> desde la app (botón 💬) y luego haz el contacto real.</p>' +
+        ls.map(l => '<p style="margin:10px 0;padding:10px;border:1px solid #e5e7eb;border-radius:8px"><b>' + esc_(l.prospecto) + '</b> · ' + esc_(l.telefono) + ' · ' + esc_(LINEAS_[l.linea]) +
+          '<br><span style="color:#6b7280">' + esc_((l.meta && l.meta.campana) || '') + (l.meta && l.meta.anuncio ? ' · ' + esc_(l.meta.anuncio) : '') + '</span>' + enlaceApp_(l.id) + '</p>').join('') + '</div>';
+      MailApp.sendEmail(correo, (ls.length > 1 ? ls.length + ' nuevos leads' : 'Nuevo lead: ' + ls[0].prospecto) + ' de Meta', 'Tienes ' + ls.length + ' lead(s) nuevos de Meta en la app de Ventas.', { htmlBody: html, name: CONFIG.NOMBRE_REMITENTE });
+    } catch (e) { console.warn('Aviso de lead de Meta a ' + correo, e); }
+  });
 }
 function instalarDisparadores() {
   ScriptApp.getProjectTriggers().filter(t => t.getHandlerFunction() === 'informeDiarioAutomatico').forEach(t => ScriptApp.deleteTrigger(t));

@@ -326,6 +326,7 @@ function abrirFicha(id, foco) {
           ${l.correo ? `<a class="btn btn-sm btn-outline-dark" href="mailto:${esc(l.correo)}">✉️ ${esc(l.correo)}</a>` : ''}</div>
         ${taller ? '' : htmlDocCotizacion(l)}
         <div class="ficha-grid">
+          ${l.meta ? `<div><label>📣 Meta</label><b>${esc(l.meta.campana || l.meta.formulario || 'Formulario')}</b><small>${esc([l.meta.anuncio, l.meta.conjunto].filter(Boolean).join(' · '))}${l.meta.formulario ? '<br>Formulario: ' + esc(l.meta.formulario) : ''}</small></div>` : ''}
           ${taller ? `<div><label>Servicio</label><b>${esc(l.servicio || '—')}</b>${l.placa ? `<small>Placa ${esc(l.placa)}</small>` : ''}</div>` : ''}
           <div><label>${taller ? 'Vehículo del cliente' : 'Vehículo'}</label><b>${esc([l.marca, l.referencia].filter(Boolean).join(' ') || '—')}</b>${l.version ? `<small>${esc(l.version)}</small>` : ''}</div>
           <div><label>Fecha del lead</label><b>${fmtD(l.fechaLead)}</b><small>${esc(l.origen || 'Origen sin definir')} · ${l.fechaContacto ? 'Contactado ' + fmtD(l.fechaContacto) : 'sin contactar'}</small></div>
