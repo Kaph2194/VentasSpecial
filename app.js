@@ -21,7 +21,7 @@ const GOOGLE_CLIENT_ID = '820863349253-ih6mgrjnksm2rjlrg08597bk8c1umcmn.apps.goo
 let EMPRESA = { nombre: 'Special Car', nit: '', direccion: '', ciudad: 'Bogotá D.C.', telefono: '', correo: '', web: '' };
 let VALIDEZ_COTIZACION = 8;
 // Versión de apps-script/Ventas.gs que espera esta página
-const VERSION_BACKEND_ESPERADA = '2026-12-03.1';
+const VERSION_BACKEND_ESPERADA = '2026-12-11.2';
 let _avisoVersion = false;
 
 // ===== CATÁLOGOS =====
@@ -36,8 +36,23 @@ const ESTADOS = [
   { k: 'facturado', t: 'Facturado', c: 'st-facturado' },
   { k: 'entregado', t: 'Entregado', c: 'st-entregado' },
   { k: 'perdido', t: 'Perdido', c: 'st-perdido' },
-  { k: 'descartado', t: 'Descartado', c: 'st-descartado' }
+  { k: 'descartado', t: 'Descartado', c: 'st-descartado' },
+  // embudo del taller (línea aparte)
+  { k: 'agendado', t: 'Agendado en taller', c: 'st-agendado' },
+  { k: 'atendido', t: 'Atendido', c: 'st-atendido' },
+  { k: 'facturado_taller', t: 'Facturado (taller)', c: 'st-factaller' },
+  { k: 'no_asistio', t: 'No asistió', c: 'st-noasistio' }
 ];
+// Líneas de negocio: nuevos y usados comparten el embudo de ventas; el taller tiene el suyo
+const LINEAS = { nuevos: 'Vehículos nuevos', usados: 'Usados', taller: 'Taller' };
+const EMBUDO = {
+  ventas: ['nuevo', 'contactado', 'cita', 'cotizado', 'negociacion', 'credito', 'aprobado', 'facturado', 'entregado', 'perdido', 'descartado'],
+  taller: ['nuevo', 'contactado', 'agendado', 'atendido', 'facturado_taller', 'no_asistio', 'perdido', 'descartado']
+};
+const grupoLinea = ln => ln === 'taller' ? 'taller' : 'ventas';
+// los leads anteriores no tienen línea: los de la base de usados cuentan como Usados y el resto como Nuevos
+const lineaDe = l => LINEAS[l && l.linea] ? l.linea : /^Base de usados/i.test(String(l && l.observaciones || '')) ? 'usados' : 'nuevos';
+const estadosDe = ln => (EMBUDO[ln] || EMBUDO[grupoLinea(ln)]).map(k => ESTADOS.find(e => e.k === k));
 const EST = {}; ESTADOS.forEach((e, i) => { EST[e.k] = Object.assign({ i }, e); });
 // "Prueba de manejo" ya no es un estado: los leads antiguos en ese estado se muestran como "Cita / visita"
 EST.prueba = Object.assign({}, EST.cita, { k: 'prueba', t: 'Prueba de manejo (anterior)' });
@@ -46,17 +61,22 @@ const isoLocal = iso => { if (!iso) return ''; const d = new Date(iso); return i
 const normalizarLead = l => {
   if (!l) return l;
   if (l.estado === 'prueba') l.estado = 'cita';
+  l.linea = lineaDe(l);
   if (!l.fechaLead) { l.fechaLead = l.fechaContacto || isoLocal(l.creado); if (l.estado === 'nuevo') l.fechaContacto = ''; }
   return l;
 };
 // El vehículo de interés es obligatorio desde "Contactado" o desde el inicio si es una visita en vitrina
 const esVitrina = o => /vitrina|showroom/i.test(String(o || ''));
 const CERRADOS_SIN_VENTA = ['perdido', 'descartado'];
-const exigeVehiculo = (estado, origen) => esVitrina(origen) || (estado !== 'nuevo' && !CERRADOS_SIN_VENTA.includes(estado));
+const exigeVehiculo = (estado, origen, linea) => grupoLinea(linea) === 'taller' ? ['agendado', 'atendido', 'facturado_taller'].includes(estado)
+  : esVitrina(origen) || (estado !== 'nuevo' && !CERRADOS_SIN_VENTA.includes(estado));
 // Un asesor solo avanza: volver a un estado anterior (o reabrir un perdido) lo hace supervisor, gerencia o admin, con justificación
-function esRetroceso(de, a) {
+function esRetroceso(de, a, linea) {
   if (!de || de === a || CERRADOS_SIN_VENTA.includes(a)) return false;
   if (CERRADOS_SIN_VENTA.includes(de)) return true;
+  if (de === 'no_asistio' && a === 'agendado') return false;   // reagendar a quien no asistió
+  const orden = EMBUDO[grupoLinea(linea)];
+  if (orden.includes(a) && orden.includes(de)) return orden.indexOf(a) < orden.indexOf(de);
   return (EST[a] || EST.nuevo).i < (EST[de] || EST.nuevo).i;
 }
 const puedeRetroceder = () => rolActual() !== 'comercial';
@@ -69,7 +89,7 @@ function htmlCiudad(id, valor, requerido) {
     <input id="${id}" class="inp-otra ${enLista ? 'hidden' : ''}" value="${esc(valor)}" placeholder="Escribe la ciudad"/>`;
 }
 function elegirCiudad(id, sel) { const inp = $(id); if (sel.value === '__otra') { inp.value = ''; inp.classList.remove('hidden'); inp.focus(); } else { inp.value = sel.value; inp.classList.add('hidden'); } }
-const FINALES = ['entregado', 'perdido', 'descartado'];
+const FINALES = ['entregado', 'perdido', 'descartado', 'facturado_taller', 'no_asistio'];
 const GANADOS = ['facturado', 'entregado'];
 const esActivo = l => !FINALES.includes(l.estado);
 const ORIGENES = ['Campaña', 'WhatsApp', 'Formulario', 'KOMMO', 'Instagram', 'Facebook', 'TikTok', 'Página web / Google', 'Llamada entrante', 'Vitrina / showroom',
@@ -85,7 +105,8 @@ const RESULTADOS = [
   { t: 'No contestó', c: 'res-mal' }, { t: 'Número errado', c: 'res-mal' }, { t: 'Interesado', c: 'res-ok' },
   { t: 'Solicita cotización', c: 'res-info' }, { t: 'Agenda cita / visita', c: 'res-ok' },
   { t: 'Lo está pensando', c: 'res-warn' }, { t: 'Pide descuento / mejor precio', c: 'res-warn' }, { t: 'Radicó crédito', c: 'res-info' },
-  { t: 'Separó el vehículo', c: 'res-ok' }, { t: 'No interesado', c: 'res-mal' }, { t: 'Compró en otro lado', c: 'res-mal' }, { t: 'Otro', c: 'res-info' }
+  { t: 'Separó el vehículo', c: 'res-ok' }, { t: 'No interesado', c: 'res-mal' }, { t: 'Compró en otro lado', c: 'res-mal' }, { t: 'Otro', c: 'res-info' },
+  { t: 'Mensaje inicial enviado', c: 'res-info' }
 ];
 const CLASE_RES = t => (RESULTADOS.find(r => r.t === t) || { c: /cotizaci/i.test(t) ? 'res-info' : 'res-info' }).c;
 const MOTIVOS_PERDIDA = ['Precio', 'Compró otra marca', 'Compró en otro concesionario', 'Compró usado', 'Crédito negado', 'Desistió de la compra', 'No se pudo contactar', 'Tiempo de entrega', 'Valor de la retoma', 'Otro'];
@@ -409,6 +430,9 @@ function sincronizar(forzar) {
         S.version = r.version; S.usuario = r.usuario || S.usuario; try { localStorage.setItem('vt_usuario', JSON.stringify(S.usuario)); } catch (e) {} if ($('user-chip')) pintarChip(); S.usuarios = r.usuarios || [];
         S.leads = (r.leads || []).map(normalizarLead); S.cotizaciones = r.cotizaciones || [];
         if (r.empresa) EMPRESA = Object.assign({}, EMPRESA, r.empresa);
+        if (r.plantillas) S.plantillas = r.plantillas;
+        // quien solo atiende taller entra viendo el tablero del taller
+        if (!S._lineaIni && $('lLinea')) { S._lineaIni = true; const ls = (S.usuario.lineas || []).filter(k => LINEAS[k]); if (ls.length === 1 && ls[0] === 'taller') $('lLinea').value = 'taller'; else if (ls.length === 1 && ls[0] === 'usados') $('lLinea').value = 'usados'; }
         if (r.validezCotizacion) VALIDEZ_COTIZACION = r.validezCotizacion;
         S.hoja = r.hoja || ''; S.carpeta = r.carpeta || '';
         if (!MODO_DEMO && String(r.versionBackend || '') < VERSION_BACKEND_ESPERADA && !_avisoVersion) { _avisoVersion = true; $('banner-version').classList.remove('hidden'); }
@@ -502,8 +526,9 @@ function renderUsuarios() {
     return `<tr class="${u.activo ? '' : 'fila-inactiva'} ${esRegistroNuevo(u) ? 'fila-nuevo' : ''}"><td><div class="us-nombre">${avatarHTML(u, 34)}<div><b>${esc(u.nombre)}</b>${esRegistroNuevo(u) ? ' <span class="st st-cotizado">Nuevo</span>' : ''}<div class="td-sub">${[u.telefono, u.creado ? 'desde ' + fmtD(String(u.creado).slice(0, 10)) : '', u.origen === 'Google' ? 'con Google' : '', u.tieneClave ? '🔑 con contraseña' : ''].filter(Boolean).map(esc).join(' · ')}${perfilIncompleto(u) ? ' · <span class="txt-r">perfil incompleto</span>' : ''}</div></div></div></td><td>${esc(u.correo)}</td><td><span class="st ${ROL_CLS[u.rol]}">${ROLES[u.rol]}</span></td>
       <td>${u.rol === 'supervisor' ? `<span class="td-sub2">Equipo: ${equipo.length ? equipo.map(x => esc(x.nombre)).join(', ') : '<i>sin asignar</i>'}</span>` : u.rol === 'comercial' ? (u.supervisor ? esc(nombreUsuario(u.supervisor)) : '<span class="cell-n">Sin supervisor</span>') : '<span class="cell-n">Ve todo</span>'}</td>
       <td>${esc(u.telefono || '—')}</td><td>${esc(u.cargo || '—')}</td><td>${u.activo ? '<span class="txt-g">Activo</span>' : '<span class="txt-r">Inactivo</span>'}</td>
-      <td style="text-align:center">${mios.filter(esActivo).length}</td><td class="td-acc">${u.rol === 'admin' && rolActual() !== 'admin' ? '' : `<button class="btn-notif" onclick="abrirUsuario('${esc(u.correo)}')">✏️ Editar</button>`}</td></tr>`;
-  }).join('') || '<tr><td colspan="9" class="empty-msg">Sin usuarios</td></tr>';
+      <td style="text-align:center">${mios.filter(esActivo).length}</td>
+      <td>${(u.lineas || []).filter(k => LINEAS[k]).map(k => `<span class="ln-tag ln-${k}">${esc(LINEAS[k])}</span>`).join(' ') || '<span class="cell-n">—</span>'}${(u.lineas || []).includes('pausa') ? ' <span class="st st-perdido">⏸ En pausa</span>' : ''}</td><td class="td-acc">${u.rol === 'admin' && rolActual() !== 'admin' ? '' : `<button class="btn-notif" onclick="abrirUsuario('${esc(u.correo)}')">✏️ Editar</button>`}</td></tr>`;
+  }).join('') || '<tr><td colspan="10" class="empty-msg">Sin usuarios</td></tr>';
 }
 function abrirUsuario(correo) {
   const u = S.usuarios.find(x => x.correo === correo) || { correo: '', nombre: '', rol: 'comercial', activo: true, telefono: '', cargo: 'Asesor comercial', supervisor: '' };
@@ -521,6 +546,9 @@ function abrirUsuario(correo) {
       <div class="form-group"><label>${u.tieneClave ? 'Nueva contraseña' : 'Contraseña (opcional)'}</label><input type="password" id="us_clave" autocomplete="new-password" placeholder="${u.tieneClave ? 'Vacía = no cambiarla' : 'Mín. 8, con letras y números'}"/>${u.tieneClave ? '<label class="chk-inline"><input type="checkbox" id="us_quitar"/> Quitar la contraseña</label>' : ''}</div>
       <div class="form-group"><label>Estado</label><select id="us_activo"><option value="1">Activo</option><option value="0" ${u.activo ? '' : 'selected'}>Inactivo (no puede ingresar)</option></select></div>
     </div>
+    <div class="form-group" style="margin-top:10px"><label>Líneas que atiende (reparto automático por turno)</label>
+      <div class="chk-grupo">${Object.entries(LINEAS).map(([k, t]) => `<label class="chk-inline"><input type="checkbox" class="us_ln" value="${k}" ${(correo ? (u.lineas || []) : ['nuevos', 'taller']).includes(k) ? 'checked' : ''}/> ${t}</label>`).join('')}
+        <label class="chk-inline"><input type="checkbox" id="us_pausa" ${(u.lineas || []).includes('pausa') ? 'checked' : ''}/> ⏸ En pausa (no recibe leads nuevos por turno)</label></div></div>
     ${correo ? `<div class="us-datos">${avatarHTML(u, 48)}<div><b>Datos de contacto</b><div>${u.telefono ? '📱 ' + esc(u.telefono) : '<span class="txt-r">Sin celular</span>'}</div>
       <div class="td-sub">Registro: ${esc(u.origen || 'manual')}${u.creado ? ' · ' + fmtD(String(u.creado).slice(0, 10)) : ''}. Cada persona actualiza estos datos en "Mi perfil".</div></div></div>` : ''}
     <p class="nota-cal">Cada persona entra con este correo: con su cuenta de Google, con un código de 6 dígitos que le llega a ese buzón o, si le asignas una, con <b>contraseña</b> (se guarda cifrada; cada uno puede cambiarla en Mi perfil). Los comerciales se asignan a un <b>supervisor</b>, que verá los leads, la agenda y las estadísticas de su equipo.${sups.length ? '' : ' Aún no hay usuarios con perfil Supervisor: créalos primero para poder asignarles comerciales.'}</p>`,
@@ -528,7 +556,8 @@ function abrirUsuario(correo) {
 }
 async function guardarUsuario(btn) {
   const usuario = { correo: $('us_correo').value.trim().toLowerCase(), nombre: $('us_nombre').value.trim(), telefono: $('us_tel').value.trim(), cargo: $('us_cargo').value.trim(),
-    rol: $('us_rol').value, supervisor: $('us_rol').value === 'comercial' ? $('us_sup').value : '', activo: $('us_activo').value === '1' };
+    rol: $('us_rol').value, supervisor: $('us_rol').value === 'comercial' ? $('us_sup').value : '', activo: $('us_activo').value === '1',
+    lineas: [...document.querySelectorAll('.us_ln:checked')].map(x => x.value).concat($('us_pausa').checked ? ['pausa'] : []) };
   if (!usuario.correo || !usuario.nombre) { mostrarToast('Correo y nombre son obligatorios', 'error'); return; }
   const clave = $('us_clave').value; if (clave) { if (!claveValida(clave)) { mostrarToast('La contraseña debe tener mínimo 8 caracteres, con letras y números', 'error'); return; } usuario.clave = clave; }
   else if ($('us_quitar') && $('us_quitar').checked) usuario.quitarClave = true;

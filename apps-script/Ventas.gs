@@ -26,7 +26,7 @@
  */
 
 // Versión del backend: la app avisa si la página espera una versión distinta
-const VERSION_BACKEND = '2026-12-11.1';
+const VERSION_BACKEND = '2026-12-11.2';
 
 const CONFIG = {
   EMPRESA: {
@@ -65,15 +65,40 @@ const CONFIG = {
   RESUMEN_POR_COMERCIAL: true,       // gerencia recibe cada mañana un correo por comercial con su resumen (gestiones, embudo, cotizaciones/ventas y pendientes)
   CORREOS_RESUMEN_COMERCIAL: [],     // destinatarios de ese resumen; vacío = CONFIG.GERENCIA
   INFORME_A_SUPERVISORES: true,      // cada supervisor recibe el mismo informe solo con su equipo
-  DIAS_SIN_GESTION_ALERTA: 3         // leads activos sin gestión en N días aparecen en el resumen
+  DIAS_SIN_GESTION_ALERTA: 3,        // leads activos sin gestión en N días aparecen en el resumen
+  // Líneas de negocio que atiende cada usuario (se editan en 👥 Usuarios). Si la columna "Líneas" está vacía:
+  // los correos de LINEAS_INICIALES usan esas líneas y los demás comerciales atienden Nuevos y Taller (usados solo los indicados)
+  LINEAS_INICIALES: {
+    'dannygar3113@gmail.com': ['nuevos', 'usados', 'taller'],
+    'roblesjimena87@gmail.com': ['nuevos', 'usados', 'taller']
+  },
+  // Mensaje de "primera gestión" que el comercial envía desde su propio WhatsApp con un clic (gerencia lo edita en la app).
+  // Variables: {cliente} {comercial} {empresa} {vehiculo} {servicio} {telefono_comercial}
+  PLANTILLAS_MENSAJE: {
+    nuevos: 'Hola {cliente} 👋, soy {comercial}, asesor(a) de vehículos nuevos de {empresa}. Recibí tu solicitud de información y quiero ayudarte a encontrar el vehículo ideal y la mejor forma de financiarlo. ¿En qué horario te puedo llamar?',
+    usados: 'Hola {cliente} 👋, soy {comercial}, asesor(a) de vehículos usados de {empresa}. Vi que te interesa un usado: cuéntame qué vehículo buscas y tu presupuesto aproximado para enviarte las mejores opciones. ¿En qué horario te puedo llamar?',
+    taller: 'Hola {cliente} 👋, soy {comercial} del taller de {empresa}. Recibí tu solicitud de servicio. ¿Qué necesita tu vehículo y qué día te queda bien para agendar la cita en el taller?'
+  }
 };
 
 // ===================== CATÁLOGOS (mismos que ventas.js) =====================
 const ESTADOS_ = [
   ['nuevo', 'Nuevo'], ['contactado', 'Contactado'], ['cita', 'Cita / visita agendada'],
   ['cotizado', 'Cotizado'], ['negociacion', 'Negociación'], ['credito', 'Crédito en estudio'], ['aprobado', 'Aprobado / separado'],
-  ['facturado', 'Facturado'], ['entregado', 'Entregado'], ['perdido', 'Perdido'], ['descartado', 'Descartado']
+  ['facturado', 'Facturado'], ['entregado', 'Entregado'], ['perdido', 'Perdido'], ['descartado', 'Descartado'],
+  // embudo del taller (línea aparte)
+  ['agendado', 'Agendado en taller'], ['atendido', 'Atendido'], ['facturado_taller', 'Facturado (taller)'], ['no_asistio', 'No asistió']
 ];
+// Líneas de negocio: vehículos nuevos y usados comparten el embudo de ventas; el taller tiene el suyo
+const LINEAS_ = { nuevos: 'Vehículos nuevos', usados: 'Usados', taller: 'Taller' };
+const EMBUDO_ = {
+  ventas: ['nuevo', 'contactado', 'cita', 'cotizado', 'negociacion', 'credito', 'aprobado', 'facturado', 'entregado'],
+  taller: ['nuevo', 'contactado', 'agendado', 'atendido', 'facturado_taller', 'no_asistio']
+};
+const grupoLinea_ = ln => ln === 'taller' ? 'taller' : 'ventas';
+// los leads anteriores no tienen línea: los de la base de usados cuentan como Usados y el resto como Nuevos
+function lineaDe_(l) { return LINEAS_[l && l.linea] ? l.linea : /^Base de usados/i.test(String(l && l.observaciones || '')) ? 'usados' : 'nuevos'; }
+const estadoValido_ = (estado, linea) => SIN_VENTA_.indexOf(estado) >= 0 || EMBUDO_[grupoLinea_(linea)].indexOf(estado) >= 0 || (estado === 'prueba' && grupoLinea_(linea) === 'ventas');
 // Cerrados sin venta: Perdido (se trabajó y no compró) y Descartado (no califica: reportado, no contesta, condiciones, otra ciudad/curioso)
 const SIN_VENTA_ = ['perdido', 'descartado'];
 const MOTIVO_REPORTADO_ = 'Reportado en centrales de riesgo / sin perfil (incluye conductor sin experiencia)';
@@ -82,12 +107,15 @@ const ORDEN_ESTADO_ = {}; ESTADOS_.forEach((e, i) => ORDEN_ESTADO_[e[0]] = i);
 // "Prueba de manejo" dejó de ser un estado: los leads antiguos se leen como "Cita / visita" (el historial conserva el nombre)
 ESTADO_TXT_.prueba = 'Prueba de manejo'; ORDEN_ESTADO_.prueba = ORDEN_ESTADO_.cita;
 // Volver a un estado anterior (o reabrir un perdido) solo lo hace supervisor, gerencia o admin, con justificación
-function esRetroceso_(de, a) {
+function esRetroceso_(de, a, linea) {
   if (!de || de === a || SIN_VENTA_.indexOf(a) >= 0) return false;
   if (SIN_VENTA_.indexOf(de) >= 0) return true;
+  if (de === 'no_asistio' && a === 'agendado') return false;   // reagendar a quien no asistió no es retroceso
+  const orden = EMBUDO_[grupoLinea_(linea)];
+  if (orden.indexOf(a) >= 0 && orden.indexOf(de) >= 0) return orden.indexOf(a) < orden.indexOf(de);
   return (ORDEN_ESTADO_[a] || 0) < (ORDEN_ESTADO_[de] || 0);
 }
-const FINALES_ = ['entregado', 'perdido', 'descartado'];
+const FINALES_ = ['entregado', 'perdido', 'descartado', 'facturado_taller', 'no_asistio'];
 const GANADOS_ = ['facturado', 'entregado'];
 const esActivo_ = l => FINALES_.indexOf(l.estado) < 0;
 // Perfiles: comercial (sus leads) · supervisor (su equipo, asignado por gerencia) · gerencia y admin (todo)
@@ -122,7 +150,7 @@ function doPost(e) {
       case 'cerrarSesion':       PropertiesService.getScriptProperties().deleteProperty('SES_' + p.token); return json_({ ok: true });
       case 'obtenerDatos':       return json_(obtenerDatos_(u, p.version));
       case 'guardarLead':        return json_(guardarLead_(u, p.lead));
-      case 'importarLeads':      return json_(importarLeads_(u, p.leads, p.comercial));
+      case 'importarLeads':      return json_(importarLeads_(u, p.leads, p.comercial, p.linea));
       case 'guardarCotizacion':  return json_(guardarCotizacion_(u, p.cotizacion, p.pdfBase64, p.archivo));
       case 'obtenerArchivo':     return json_(obtenerArchivo_(u, p.cotizacionId));
       case 'enviarCotizacion':   return json_(enviarCotizacion_(u, p));
@@ -130,6 +158,7 @@ function doPost(e) {
       case 'subirDocumentoVenta':return json_(subirDocumentoVenta_(u, p));
       case 'obtenerDocumento':   return json_(obtenerDocumento_(u, p.leadId, p.tipo));
       case 'guardarUsuario':     return json_(guardarUsuario_(u, p.usuario));
+      case 'guardarPlantillas':  return json_(guardarPlantillas_(u, p.plantillas));
       case 'enviarInforme':      return json_(enviarInformeAhora_(u));
       default: return json_({ error: 'accion desconocida: ' + p.accion });
     }
@@ -181,7 +210,7 @@ function siguiente_(clave) {
 const pad_ = (n, l) => ('00000000' + n).slice(-Math.max(l, String(n).length));
 
 // ===================== USUARIOS Y ACCESO =====================
-const ENC_USUARIOS = ['Correo', 'Nombre', 'Rol', 'Activo', 'Teléfono', 'Cargo', 'Creado', 'Último ingreso', 'Supervisor', 'Documento', 'Ciudad', 'Dirección', 'Contacto de emergencia', 'Teléfono de emergencia', 'Foto', 'Origen registro'];
+const ENC_USUARIOS = ['Correo', 'Nombre', 'Rol', 'Activo', 'Teléfono', 'Cargo', 'Creado', 'Último ingreso', 'Supervisor', 'Documento', 'Ciudad', 'Dirección', 'Contacto de emergencia', 'Teléfono de emergencia', 'Foto', 'Origen registro', 'Líneas'];
 function correoOk_(c) { return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(c); }
 function normCorreo_(c) { return String(c || '').trim().toLowerCase(); }
 
@@ -200,8 +229,44 @@ function leerUsuarios_() {
     return { fila: i + 2, correo: correo, nombre: String(f[1] || correo), rol: admins.indexOf(correo) >= 0 ? 'admin' : gerencia.indexOf(correo) >= 0 ? 'gerencia' : rolDe_(f[2]), tieneClave: !!claves[correo],
       activo: !/^(no|false|0|inactivo)$/i.test(String(f[3]).trim()), telefono: String(f[4] || ''), cargo: String(f[5] || ''), supervisor: normCorreo_(f[8]),
       creado: f[6] instanceof Date ? f[6].toISOString() : String(f[6] || ''), documento: String(f[9] || ''), ciudad: String(f[10] || ''), direccion: String(f[11] || ''),
-      contactoEmergencia: String(f[12] || ''), telEmergencia: String(f[13] || ''), foto: String(f[14] || ''), origen: String(f[15] || '') };
+      contactoEmergencia: String(f[12] || ''), telEmergencia: String(f[13] || ''), foto: String(f[14] || ''), origen: String(f[15] || ''),
+      lineas: lineasDe_(f[16], correo, rolDe_(f[2])) };
   });
+}
+/** Líneas que atiende un usuario: columna "Líneas" (p. ej. "nuevos, usados") o, si está vacía, los valores iniciales. */
+function lineasDe_(celda, correo, rol) {
+  const t = String(celda || '').toLowerCase();
+  if (t.trim()) return Object.keys(LINEAS_).filter(k => t.indexOf(k) >= 0 || t.indexOf(LINEAS_[k].toLowerCase()) >= 0).concat(/pausa/.test(t) ? ['pausa'] : []);
+  if (CONFIG.LINEAS_INICIALES && CONFIG.LINEAS_INICIALES[correo]) return CONFIG.LINEAS_INICIALES[correo].slice();
+  return rol === 'comercial' ? ['nuevos', 'taller'] : [];
+}
+/**
+ * Reparto por turno: siguiente usuario activo que atiende la línea (y que esté dentro del alcance de quien asigna).
+ * `estado` guarda el último asignado por línea durante una carga; se persiste con guardarTurnos_.
+ */
+function siguienteEnTurno_(linea, usuarios, alc, estado) {
+  const cands = usuarios.filter(x => x.activo && (x.lineas || []).indexOf(linea) >= 0 && (x.lineas || []).indexOf('pausa') < 0 && (!alc || alc[x.correo])).map(x => x.correo).sort();
+  if (!cands.length) throw new Error('No hay usuarios activos que atiendan la línea ' + LINEAS_[linea] + ' (configúralo en 👥 Usuarios)');
+  const props = PropertiesService.getScriptProperties();
+  const ultimo = estado[linea] !== undefined ? estado[linea] : (props.getProperty('TURNO_' + linea) || '');
+  const i = cands.indexOf(ultimo), sig = cands[(i + 1) % cands.length];
+  estado[linea] = sig;
+  return sig;
+}
+function guardarTurnos_(estado) { const props = PropertiesService.getScriptProperties(); Object.keys(estado).forEach(k => props.setProperty('TURNO_' + k, estado[k])); }
+/** Mensajes de primera gestión (por línea): los guardados por gerencia o los de CONFIG. */
+function plantillas_() {
+  let g = {}; try { g = JSON.parse(PropertiesService.getScriptProperties().getProperty('PLANTILLAS') || '{}'); } catch (e) {}
+  const r = {}; Object.keys(LINEAS_).forEach(k => r[k] = String(g[k] || CONFIG.PLANTILLAS_MENSAJE[k] || ''));
+  return r;
+}
+function guardarPlantillas_(u, p) {
+  if (!gestionaUsuarios_(u)) throw new Error('Solo gerencia o un administrador pueden editar los mensajes');
+  const r = {};
+  Object.keys(LINEAS_).forEach(k => { const t = String(p && p[k] || '').trim(); if (t.length < 10) throw new Error('Escribe el mensaje de ' + LINEAS_[k]); if (t.length > 900) throw new Error('El mensaje de ' + LINEAS_[k] + ' es muy largo (máx. 900)'); r[k] = t; });
+  PropertiesService.getScriptProperties().setProperty('PLANTILLAS', JSON.stringify(r));
+  tocarVersion_();
+  return { ok: true, plantillas: plantillas_() };
 }
 function asegurarUsuariosIniciales_(h) {
   const dueno = normCorreo_(Session.getEffectiveUser().getEmail());
@@ -224,7 +289,7 @@ function usuarioPorCorreo_(correo) { correo = normCorreo_(correo); return leerUs
 // Datos de un usuario para la app. Los datos personales (documento, dirección, emergencia) solo los ven
 // gerencia/administradores y la propia persona; los demás ven nombre, contacto y foto.
 function publico_(x, viewer) {
-  const b = { correo: x.correo, nombre: x.nombre, rol: x.rol, activo: x.activo, tieneClave: (!viewer || viewer.correo === x.correo || verTodo_(viewer)) ? !!x.tieneClave : undefined, telefono: x.telefono, cargo: x.cargo, supervisor: x.supervisor || '', creado: x.creado || '', foto: x.foto || '', ciudad: x.ciudad || '' };
+  const b = { correo: x.correo, nombre: x.nombre, rol: x.rol, activo: x.activo, tieneClave: (!viewer || viewer.correo === x.correo || verTodo_(viewer)) ? !!x.tieneClave : undefined, telefono: x.telefono, cargo: x.cargo, supervisor: x.supervisor || '', lineas: x.lineas || [], creado: x.creado || '', foto: x.foto || '', ciudad: x.ciudad || '' };
   if (!viewer || viewer.correo === x.correo || verTodo_(viewer)) Object.assign(b, { documento: x.documento || '', direccion: x.direccion || '', contactoEmergencia: x.contactoEmergencia || '', telEmergencia: x.telEmergencia || '', origen: x.origen || '' });
   return b;
 }
@@ -461,8 +526,11 @@ function guardarUsuario_(u, nuevo) {
     if (sup) { const s2 = todos.filter(x => x.correo === sup)[0]; if (!s2 || s2.rol !== 'supervisor') throw new Error('El supervisor asignado no tiene perfil de Supervisor'); }
     if (rol !== 'comercial') sup = '';
     const fila = [correo, String(nuevo.nombre || correo).trim(), ROLES_[rol], nuevo.activo === false ? 'No' : 'Sí', String(nuevo.telefono || '').trim(), String(nuevo.cargo || '').trim()];
+    const lineas = Array.isArray(nuevo.lineas) ? Object.keys(LINEAS_).concat(['pausa']).filter(k => nuevo.lineas.indexOf(k) >= 0).join(', ') : null;
     if (ex) { h.getRange(ex.fila, 1, 1, fila.length).setValues([fila]); h.getRange(ex.fila, 9).setValue(sup); }
     else h.appendRow(fila.concat([new Date(), '', sup]));
+    // "ninguna" deja la celda con texto para que no se apliquen los valores iniciales
+    if (lineas !== null) h.getRange(ex ? ex.fila : h.getLastRow(), 17).setValue(lineas || 'ninguna');
     // si deja de ser supervisor, su equipo queda sin supervisor
     if (ex && ex.rol === 'supervisor' && rol !== 'supervisor') todos.filter(x => x.supervisor === correo).forEach(x => h.getRange(x.fila, 9).setValue(''));
     if (nuevo.clave) fijarClave_(correo, validarClaveNueva_(nuevo.clave));
@@ -500,6 +568,8 @@ function guardarLead_(u, lead) {
   if (!String(lead.prospecto || '').trim()) throw new Error('El nombre del prospecto es obligatorio');
   if (!String(lead.telefono || '').trim()) throw new Error('El teléfono es obligatorio');
   if (lead.estado === 'prueba' || !ESTADO_TXT_[lead.estado]) lead.estado = lead.estado === 'prueba' ? 'cita' : 'nuevo';
+  lead.linea = lineaDe_(lead);
+  if (!estadoValido_(lead.estado, lead.linea)) throw new Error('El estado "' + ESTADO_TXT_[lead.estado] + '" no aplica a la línea ' + LINEAS_[lead.linea]);
   // # Lead: lo escribe el usuario (viene de la app de origen: KOMMO, campaña, formulario…); si llega vacío se asigna un consecutivo
   const esNuevo = !!lead.nuevo || !lead.id; delete lead.nuevo;
   if (lead.id) { lead.id = String(lead.id).replace(/\s+/g, ''); if (!/^[A-Za-z0-9#._-]{1,30}$/.test(lead.id)) throw new Error('El # del lead solo admite letras, números y . _ - #'); }
@@ -526,6 +596,7 @@ function guardarLead_(u, lead) {
       if (!lead.id) lead.id = 'L-' + pad_(siguiente_('LEAD'), 4);
       lead.creado = ahora; lead.creadoPor = u.correo;
       if (u.rol === 'comercial' || !lead.comercial) lead.comercial = u.correo;
+      else if (lead.comercial === 'auto') { const t = {}; lead.comercial = siguienteEnTurno_(lead.linea, usuarios, alc, t); guardarTurnos_(t); }
       lead.historial = lead.historial || [];
       if (!lead.historial.length) lead.historial.push({ id: 'H-' + Utilities.getUuid().slice(0, 8), fecha: ahora, de: '', a: lead.estado, nota: 'Lead creado', usuario: u.correo });
     }
@@ -536,7 +607,7 @@ function guardarLead_(u, lead) {
     lead.nombreComercial = com.nombre;
     // retrocesos: el asesor no puede; supervisor/gerencia/admin con justificación (queda en el historial)
     const just = String(lead.justificacionRetroceso || '').trim(); delete lead.justificacionRetroceso;
-    if (previo && esRetroceso_(previo.estado, lead.estado)) {
+    if (previo && esRetroceso_(previo.estado, lead.estado, lead.linea)) {
       if (u.rol === 'comercial') throw new Error('No puedes devolver el lead a "' + ESTADO_TXT_[lead.estado] + '": solo el supervisor o gerencia pueden hacerlo, con una justificación');
       if (just.length < 10) throw new Error('Escribe la justificación para volver a un estado anterior (mínimo 10 caracteres)');
       const idsPrev = {}; (previo.historial || []).forEach(x => idsPrev[x.id] = true);
@@ -562,7 +633,7 @@ function guardarLead_(u, lead) {
     // vehículo de interés: obligatorio desde "Contactado" en adelante, o desde el inicio si es una visita en vitrina
     if (cambiaEstado && faltaVehiculo_(lead)) throw new Error(esVitrina_(lead.origen) && lead.estado === 'nuevo'
       ? 'En una visita en vitrina indica la marca y la referencia del vehículo de interés'
-      : 'Para pasar a "' + ESTADO_TXT_[lead.estado] + '" indica la marca y la referencia del vehículo de interés');
+      : 'Para pasar a "' + ESTADO_TXT_[lead.estado] + '" indica la marca y la referencia del vehículo' + (lead.linea === 'taller' ? ' del cliente' : ' de interés'));
     if (cambiaEstado && GANADOS_.indexOf(lead.estado) >= 0 && !(lead.venta && Number(lead.venta.valorVenta) > 0)) throw new Error('Para pasar a ' + ESTADO_TXT_[lead.estado] + ' registra el cierre de venta (valor de venta, valor neto, membresía y documentos)');
     if (cambiaEstado && lead.estado === 'entregado') { const f = docsFaltantes_(lead.venta); if (f.length) throw new Error('Para finalizar como Entregado faltan documentos: ' + f.join(', ')); }
     if (GANADOS_.indexOf(lead.estado) >= 0) lead.fechaVenta = (lead.venta && lead.venta.fecha) || lead.fechaVenta || hoyISO_(); else delete lead.fechaVenta;
@@ -580,7 +651,9 @@ function guardarLead_(u, lead) {
 
 const esVitrina_ = o => /vitrina|showroom/i.test(String(o || ''));
 function faltaVehiculo_(l) {
-  const exige = esVitrina_(l.origen) || (l.estado !== 'nuevo' && SIN_VENTA_.indexOf(l.estado) < 0);
+  // taller: el vehículo del cliente se pide desde la cita en el taller
+  const exige = grupoLinea_(lineaDe_(l)) === 'taller' ? ['agendado', 'atendido', 'facturado_taller'].indexOf(l.estado) >= 0
+    : esVitrina_(l.origen) || (l.estado !== 'nuevo' && SIN_VENTA_.indexOf(l.estado) < 0);
   return exige && !(String(l.marca || '').trim() && String(l.referencia || '').trim());
 }
 
@@ -588,14 +661,20 @@ function faltaVehiculo_(l) {
  * Carga masiva (base diaria de Meta/KOMMO en Excel): crea los leads en estado "Nuevo", asignados a `comercial`
  * (el comercial que la sube se los asigna a sí mismo). Omite filas sin nombre/teléfono y teléfonos ya existentes.
  */
-function importarLeads_(u, filas, comercial) {
+function importarLeads_(u, filas, comercial, linea) {
   if (!Array.isArray(filas) || !filas.length) throw new Error('La base no tiene filas');
   if (filas.length > 500) throw new Error('Máximo 500 leads por carga');
   const usuarios = leerUsuarios_(), alc = alcance_(u, usuarios);
-  comercial = normCorreo_(u.rol === 'comercial' || !comercial ? u.correo : comercial);
-  if (alc && !alc[comercial]) throw new Error('Solo puedes asignar leads a comerciales de tu equipo');
-  const com = usuarios.filter(x => x.correo === comercial)[0];
-  if (!com || !com.activo) throw new Error('El comercial asignado no está registrado o está inactivo: ' + comercial);
+  linea = LINEAS_[linea] ? linea : 'nuevos';
+  // 'auto' = reparto por turno entre quienes atienden la línea (solo supervisor, gerencia o admin)
+  const auto = comercial === 'auto' && u.rol !== 'comercial';
+  comercial = auto ? '' : normCorreo_(u.rol === 'comercial' || !comercial ? u.correo : comercial);
+  const porCorreo = {}; usuarios.forEach(x => porCorreo[x.correo] = x);
+  if (!auto) {
+    if (alc && !alc[comercial]) throw new Error('Solo puedes asignar leads a comerciales de tu equipo');
+    if (!porCorreo[comercial] || !porCorreo[comercial].activo) throw new Error('El comercial asignado no está registrado o está inactivo: ' + comercial);
+  }
+  const turnos = {}, asignados = {};
   const t = (x, n) => String(x == null ? '' : x).trim().replace(/\s+/g, ' ').slice(0, n || 200);
   const tel10 = x => String(x || '').replace(/\D/g, '').slice(-10);
   const lock = LockService.getScriptLock(); lock.waitLock(30000);
@@ -615,10 +694,14 @@ function importarLeads_(u, filas, comercial) {
       // Los que responden "Sí" a reporte negativo en centrales entran directo como Descartados
       const reportado = !!cal && /^s[ií]/i.test(String(cal.reporteNegativo || '').trim());
       const estado = reportado ? 'descartado' : 'nuevo';
-      const lead = { id: 'L-' + pad_(siguiente_('LEAD'), 4), estado: estado, prospecto: prospecto, telefono: telefono, correo: t(f.correo, 120).toLowerCase(),
+      const ln = LINEAS_[f.linea] ? f.linea : linea;
+      // en reparto automático los descartados de entrada no consumen turno: quedan a nombre de quien carga
+      const asignado = !auto ? comercial : reportado ? u.correo : siguienteEnTurno_(ln, usuarios, alc, turnos);
+      asignados[asignado] = (asignados[asignado] || 0) + (reportado ? 0 : 1);
+      const lead = { id: 'L-' + pad_(siguiente_('LEAD'), 4), estado: estado, linea: ln, prospecto: prospecto, telefono: telefono, correo: t(f.correo, 120).toLowerCase(),
         ciudad: t(f.ciudad, 60), origen: t(f.origen, 60) || 'Formulario', marca: t(f.marca, 40), referencia: t(f.referencia, 60), formaPago: 'Por definir',
         observaciones: t(f.observaciones, 1000), calificacion: cal,
-        fechaLead: hoy, fechaContacto: '', fechaSeguimiento: '', horaSeguimiento: '', comercial: comercial, nombreComercial: com.nombre,
+        fechaLead: hoy, fechaContacto: '', fechaSeguimiento: '', horaSeguimiento: '', comercial: asignado, nombreComercial: porCorreo[asignado].nombre,
         creado: ahora, creadoPor: u.correo, actualizado: ahora, actualizadoPor: u.correo, nCotizaciones: 0, importado: hoy, seguimientos: [],
         historial: [{ id: 'H-' + Utilities.getUuid().slice(0, 8), fecha: ahora, de: '', a: estado, nota: 'Lead creado desde la base cargada' + (f.archivo ? ' (' + t(f.archivo, 80) + ')' : '') + (reportado ? ' · Descartado: ' + MOTIVO_REPORTADO_ : ''), usuario: u.correo }] };
       if (reportado) { lead.motivoDescarte = MOTIVO_REPORTADO_; lead.fechaCierre = hoy; descartados++; }
@@ -633,8 +716,10 @@ function importarLeads_(u, filas, comercial) {
         return [new Date(x.fecha), l.id, l.prospecto, l.nombreComercial, 'Estado', '', ESTADO_TXT_[l.estado], x.nota, '', u.correo, x.id]; }));
       tocarVersion_();
     }
+    if (auto) guardarTurnos_(turnos);
   } finally { lock.releaseLock(); }
-  return { ok: true, creados: creados, omitidos: omitidos, descartados: descartados, comercial: comercial };
+  return { ok: true, creados: creados, omitidos: omitidos, descartados: descartados, comercial: comercial || 'auto', linea: linea,
+    asignados: Object.keys(asignados).filter(k => asignados[k]).map(k => ({ correo: k, nombre: porCorreo[k].nombre, leads: asignados[k] })) };
 }
 
 function escribirLead_(l, fila) {
@@ -1024,7 +1109,7 @@ function obtenerDatos_(u, version) {
   const ids = {}; leads.forEach(l => ids[l.id] = true);
   const cots = leerCotizaciones_().filter(c => ids[c.leadId]).map(limpio_);
   return { version: v, versionBackend: VERSION_BACKEND, usuario: publico_(u, u), usuarios: usuarios.map(x => publico_(x, u)), leads: leads, cotizaciones: cots,
-    registroAbierto: CONFIG.PERMITIR_REGISTRO, googleClientId: CONFIG.GOOGLE_CLIENT_ID, empresa: CONFIG.EMPRESA, validezCotizacion: CONFIG.VALIDEZ_COTIZACION_DIAS, calendario: CONFIG.CALENDARIO_NOMBRE || 'principal',
+    plantillas: plantillas_(), registroAbierto: CONFIG.PERMITIR_REGISTRO, googleClientId: CONFIG.GOOGLE_CLIENT_ID, empresa: CONFIG.EMPRESA, validezCotizacion: CONFIG.VALIDEZ_COTIZACION_DIAS, calendario: CONFIG.CALENDARIO_NOMBRE || 'principal',
     hoja: verTodo_(u) ? libro_().getUrl() : '', carpeta: verTodo_(u) ? (PropertiesService.getScriptProperties().getProperty('CARPETA_COT_URL') || '') : '' };
 }
 

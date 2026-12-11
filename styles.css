@@ -572,3 +572,21 @@ button.user-chip:hover{background:rgba(255,255,255,.12)}
 .kb-card:hover .kb-clip{opacity:.8}
 .kb-clip:hover{opacity:1;background:#E9EEF8}
 .kb-clip-ok{opacity:1;filter:hue-rotate(80deg)}
+
+/* Líneas de negocio, taller y primera gestión */
+.ln-tag{display:inline-block;font-size:10.5px;font-weight:700;padding:2px 7px;border-radius:10px;border:1px solid;vertical-align:middle}
+.ln-nuevos{background:#eff6ff;color:#1d4ed8;border-color:#bfdbfe}
+.ln-usados{background:#fff7ed;color:#c2410c;border-color:#fed7aa}
+.ln-taller{background:#f0fdf4;color:#15803d;border-color:#bbf7d0}
+.st-agendado{background:#ede9fe;color:#6d28d9;border-color:#c4b5fd}
+.st-atendido{background:#dcfce7;color:#166534;border-color:#86efac}
+.st-factaller{background:#15803d;color:#fff;border-color:#166534}
+.st-noasistio{background:#fee2e2;color:#991b1b;border-color:#fca5a5}
+.chk-grupo{display:flex;flex-wrap:wrap;gap:6px 16px;padding:6px 0}
+.primera-gest{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:0 0 10px;padding:10px 12px;border-radius:10px;background:#ecfdf5;border:1.5px solid #6ee7b7;font-size:13px}
+.primera-gest.pg-hecha{background:#f8fafc;border-color:#e2e8f0;color:#475569}
+.kb-msg{flex:none;font-size:13px;padding:0 2px;border-radius:4px;cursor:pointer;animation:pulso 1.6s ease-in-out infinite}
+.kb-msg:hover{background:#dcfce7}
+@keyframes pulso{0%,100%{opacity:1}50%{opacity:.45}}
+.pl-previa{font-size:12px;color:#475569;background:#f8fafc;border-radius:6px;padding:6px 8px;margin-top:4px;white-space:pre-wrap}
+.hidden.ln-taller-only{display:none}

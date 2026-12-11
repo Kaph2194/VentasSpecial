@@ -22,8 +22,8 @@ function valorVenta(l) {
   return c ? Number(c.total) || 0 : Number(l.valorEstimado) || 0;
 }
 function datosReporte() {
-  const r = rangoReporte(), com = $('rComercial').value, marca = $('rMarca').value;
-  const leads = leadsVisibles().filter(l => (!com || l.comercial === com) && (!marca || l.marca === marca));
+  const r = rangoReporte(), com = $('rComercial').value, marca = $('rMarca').value, ln = ($('rLinea') || {}).value || '';
+  const leads = leadsVisibles().filter(l => (!com || l.comercial === com) && (!marca || l.marca === marca) && (!ln || l.linea === ln));
   const ids = new Set(leads.map(l => l.id));
   const cots = S.cotizaciones.filter(c => ids.has(c.leadId));
   const nuevos = leads.filter(l => enRango(l.fechaLead, r));
@@ -53,7 +53,7 @@ function agrupar(lista, clave) { const m = {}; lista.forEach(x => { const k = cl
 
 function renderReportes() {
   const d = datosReporte();
-  $('r-titulo').textContent = `${d.r[2]}${$('rComercial').value ? ' · ' + nombreUsuario($('rComercial').value) : verTodo() ? ' · Todo el equipo' : esSupervisor() ? ' · Mi equipo' : ''}${$('rMarca').value ? ' · ' + $('rMarca').value : ''}`;
+  $('r-titulo').textContent = `${($('rLinea') || {}).value ? LINEAS[$('rLinea').value] + ' · ' : ''}${d.r[2]}${$('rComercial').value ? ' · ' + nombreUsuario($('rComercial').value) : verTodo() ? ' · Todo el equipo' : esSupervisor() ? ' · Mi equipo' : ''}${$('rMarca').value ? ' · ' + $('rMarca').value : ''}`;
   const kpi = (n, t, sub, cls) => `<div class="kpi-card ${cls}"><div class="kpi-info"><div class="kpi-num kpi-num-sm">${n}</div><div class="kpi-label">${t}</div>${sub ? `<div class="kpi-sub">${sub}</div>` : ''}</div></div>`;
   $('r-kpis').innerHTML = kpi(d.nuevos.length, 'Leads nuevos', `${d.activos.length} activos hoy`, 'kpi-total') +
     kpi(d.gest.length, 'Gestiones registradas', `${d.vencidos.length} seguimientos vencidos hoy`, 'kpi-alerta') +
@@ -62,7 +62,7 @@ function renderReportes() {
     kpi(d.conversion === null ? '—' : d.conversion + '%', 'Tasa de cierre', `${d.ventas.length} ganados · ${d.perdidos.length} perdidos · ${d.descartados.length} descartados`, 'kpi-conv') +
     kpi(d.diasCierre === null ? '—' : d.diasCierre + ' d', 'Tiempo promedio de cierre', 'del contacto a la venta', 'kpi-tiempo');
   // Embudo: estado actual de los leads que entraron en el periodo
-  $('r-embudo').innerHTML = barras(ESTADOS.map(e => ({ t: e.t, badge: badgeEstado(e.k), v: d.nuevos.filter(l => l.estado === e.k).length, extra: pct(d.nuevos.filter(l => l.estado === e.k).length, d.nuevos.length) })).filter(f => f.v), null, 'No entraron leads en el periodo');
+  $('r-embudo').innerHTML = barras(estadosDe(($('rLinea') || {}).value === 'taller' ? 'taller' : 'ventas').map(e => ({ t: e.t, badge: badgeEstado(e.k), v: d.nuevos.filter(l => l.estado === e.k).length, extra: pct(d.nuevos.filter(l => l.estado === e.k).length, d.nuevos.length) })).filter(f => f.v), null, 'No entraron leads en el periodo');
   // Comerciales
   const coms = S.usuarios.filter(u => d.leads.some(l => l.comercial === u.correo));
   const filasCom = coms.map(u => {
@@ -125,10 +125,10 @@ function exportarExcel() {
   const d = datosReporte(), wb = XLSX.utils.book_new();
   const hoja = (filas, nombre, anchos) => { const ws = XLSX.utils.json_to_sheet(filas); if (anchos) ws['!cols'] = anchos.map(w => ({ wch: w })); XLSX.utils.book_append_sheet(wb, ws, nombre); };
   hoja(d.leads.map(l => ({ '# Lead': l.id, 'Fecha lead': l.fechaLead, 'Fecha contacto': l.fechaContacto || '', 'Prospecto': l.prospecto, 'Teléfono': l.telefono, 'Correo': l.correo || '', 'Documento': l.documento || '', 'Ciudad': l.ciudad || '',
-    'Marca': l.marca, 'Referencia': l.referencia, 'Versión': l.version || '', 'Origen': l.origen || '', 'Estado': EST[l.estado].t, 'Fecha seguimiento': l.fechaSeguimiento || '', 'Hora': l.horaSeguimiento || '',
+    'Línea': LINEAS[l.linea] || '', 'Marca': l.marca, 'Referencia': l.referencia, 'Versión': l.version || '', 'Origen': l.origen || '', 'Estado': EST[l.estado].t, 'Fecha seguimiento': l.fechaSeguimiento || '', 'Hora': l.horaSeguimiento || '',
     'Comercial': nombreUsuario(l.comercial), 'Valor estimado': Number(l.valorEstimado) || 0, 'Forma de pago': l.formaPago || '', 'Retoma': l.retoma || '', 'Motivo pérdida': l.motivoPerdida || '', 'Motivo descarte': l.motivoDescarte || '',
     'Cotizaciones': cotizacionesDe(l.id).length, 'Gestiones': (l.seguimientos || []).length, 'Última gestión': (ultimaGestion(l) || {}).resultado || '', 'Fecha venta': l.fechaVenta || '', 'Valor venta': GANADOS.includes(l.estado) ? valorVenta(l) : '', 'Observaciones': l.observaciones || '' })),
-    'Leads', [9, 12, 26, 14, 24, 12, 12, 12, 16, 16, 18, 18, 12, 7, 20, 14, 14, 18, 20, 30, 8, 8, 20, 12, 14, 40]);
+    'Leads', [9, 12, 12, 26, 14, 24, 12, 12, 16, 16, 16, 18, 18, 12, 7, 20, 14, 14, 18, 20, 30, 8, 8, 20, 12, 14, 40]);
   hoja(d.cots.map(c => ({ 'N° cotización': c.id, 'Fecha': c.fecha, 'Válida hasta': c.validaHasta, '# Lead': c.leadId, 'Cliente': (c.cliente || {}).nombre || '', 'Marca': c.vehiculo.marca, 'Referencia': c.vehiculo.referencia,
     'Versión': [c.vehiculo.version, c.vehiculo.modelo].filter(Boolean).join(' '), 'Precio lista': Number(c.precioLista) || 0, 'Descuento': Number(c.descuento) || 0, 'Total': Number(c.total) || 0, 'Forma de pago': c.formaPago || '',
     'Cuota inicial': Number(c.cuotaInicial) || '', 'Plazo': Number(c.plazoMeses) || '', 'Cuota mensual': Number(c.cuotaMensual) || '', 'Estado': cotVencida(c) ? 'Vencida' : (ESTADOS_COT[c.estado] || {}).t, 'Tipo': c.tipo === 'cargada' ? 'Cargada' : 'Generada', 'Comercial': nombreUsuario(c.comercial) })),

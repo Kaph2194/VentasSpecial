@@ -92,6 +92,9 @@
       <div class="dash-section dash-section-flush">
         <div class="filtros-bar filtros-bar-in">
           <input type="text" id="lBuscar" placeholder="🔍 # lead, prospecto, teléfono, vehículo…" oninput="renderLeads()" class="input-search" />
+          <select id="lLinea" onchange="renderLeads()" title="Línea de negocio">
+            <option value="ventas">🚗 Ventas (nuevos y usados)</option><option value="nuevos">Solo vehículos nuevos</option><option value="usados">Solo usados</option>
+            <option value="taller">🔧 Taller</option><option value="todas">Todas las líneas (en tabla)</option></select>
           <select id="lEstado" onchange="renderLeads()">
             <option value="activos">Activos (en proceso)</option><option value="">Todos los estados</option><option value="finales">Finalizados (entregados, perdidos y descartados)</option><option value="entregado">Entregados</option><option value="perdido">Perdidos</option><option value="descartado">Descartados</option>
           </select>
@@ -181,6 +184,7 @@
         <select id="rPeriodo" onchange="renderReportes()"><option value="mes">Este mes</option><option value="mesant">Mes anterior</option><option value="30">Últimos 30 días</option><option value="90">Últimos 90 días</option><option value="anio">Este año</option><option value="todo">Todo</option><option value="custom">Personalizado…</option></select>
         <span id="rFechas" class="chk hidden"><input type="date" id="rDesde" onchange="renderReportes()"/> a <input type="date" id="rHasta" onchange="renderReportes()"/></span>
         <select id="rComercial" class="solo-admin" onchange="renderReportes()"><option value="">Todos los comerciales</option></select>
+        <select id="rLinea" onchange="renderReportes()"><option value="">Todas las líneas</option><option value="nuevos">Vehículos nuevos</option><option value="usados">Usados</option><option value="taller">Taller</option></select>
         <select id="rMarca" onchange="renderReportes()"><option value="">Todas las marcas</option></select>
         <button class="btn btn-sm btn-outline-dark" onclick="exportarExcel()">📥 Excel</button>
         <button class="btn btn-sm btn-outline-dark" onclick="imprimirReporte()">🖨 Imprimir / PDF</button>
@@ -214,11 +218,12 @@
           <h3 class="dash-title" style="margin:0">Usuarios y equipos</h3>
           <span class="td-sub">Comerciales y supervisores se registran solos con su correo y quedan como Comercial; aquí gerencia o el administrador cambian el perfil y asignan el supervisor.</span>
           <span class="ley-sep"></span>
+          <button class="btn btn-sm btn-outline-dark" onclick="abrirPlantillas()">💬 Mensajes de primera gestión</button>
           <button class="btn btn-sm btn-primary-dark" onclick="abrirUsuario()">+ Agregar usuario</button>
         </div>
         <div id="us-nuevos" class="aviso-nuevos hidden"></div>
         <div class="tabla-scroll">
-          <table><thead><tr><th>Nombre</th><th>Correo</th><th>Perfil</th><th>Supervisor / equipo</th><th>Teléfono</th><th>Cargo</th><th>Estado</th><th>Leads activos</th><th class="th-acc"></th></tr></thead><tbody id="tbodyUsuarios"></tbody></table>
+          <table><thead><tr><th>Nombre</th><th>Correo</th><th>Perfil</th><th>Supervisor / equipo</th><th>Teléfono</th><th>Cargo</th><th>Estado</th><th>Leads activos</th><th>Líneas</th><th class="th-acc"></th></tr></thead><tbody id="tbodyUsuarios"></tbody></table>
         </div>
       </div>
     </div>
