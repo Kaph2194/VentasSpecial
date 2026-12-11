@@ -123,7 +123,7 @@ function renderTablero() {
       <div class="kb-items">${items.map(l => { const d = esActivo(l) && l.fechaSeguimiento ? diasR(l.fechaSeguimiento) : null;
         const cls = !esActivo(l) ? '' : !l.fechaSeguimiento ? 'kb-sin' : d < 0 ? 'kb-venc' : d === 0 ? 'kb-hoy' : '';
         const tip = `${l.id} · ${[l.marca, l.referencia].filter(Boolean).join(' ')}${veEquipo() ? ' · ' + nombreUsuario(l.comercial) : ''}${l.fechaSeguimiento && esActivo(l) ? ' · seguimiento ' + fmtD(l.fechaSeguimiento) : ''}`;
-        return `<button class="kb-card ${cls}" draggable="true" title="${esc(tip)}" ondragstart="event.dataTransfer.setData('text/plain','${esc(l.id)}')" onclick="abrirFicha('${esc(l.id)}')">${esc(l.prospecto)}</button>`; }).join('') || '<div class="kb-vacio">—</div>'}</div></div>`;
+        return `<button class="kb-card ${cls}" draggable="true" title="${esc(tip)}" ondragstart="event.dataTransfer.setData('text/plain','${esc(l.id)}')" onclick="abrirFicha('${esc(l.id)}')"><span class="kb-nom">${esc(l.prospecto)}</span><span class="kb-clip${cotCargadaDe(l.id) ? ' kb-clip-ok' : ''}" role="button" title="${cotCargadaDe(l.id) ? 'Cotización cargada ' + esc(cotCargadaDe(l.id).id) + ' · clic para reemplazar' : 'Subir cotización (PDF / imagen)'}" onclick="event.stopPropagation();elegirArchivoCotizacion('${esc(l.id)}')">📎</span></button>`; }).join('') || '<div class="kb-vacio">—</div>'}</div></div>`;
   }
 }
 function verDescartados() { leadsModo = 'tabla'; $('lEstado').value = 'descartado'; renderLeads(); }
@@ -288,6 +288,7 @@ function abrirFicha(id, foco) {
         <div><a class="btn btn-sm btn-wa" href="${linkWa(l.telefono, saludo)}" target="_blank" rel="noopener">WhatsApp ${esc(l.telefono)}</a>
           <a class="btn btn-sm btn-outline-dark" href="tel:${esc(String(l.telefono).replace(/\s/g, ''))}">📞 Llamar</a>
           ${l.correo ? `<a class="btn btn-sm btn-outline-dark" href="mailto:${esc(l.correo)}">✉️ ${esc(l.correo)}</a>` : ''}</div>
+        ${htmlDocCotizacion(l)}
         <div class="ficha-grid">
           <div><label>Vehículo</label><b>${esc([l.marca, l.referencia].filter(Boolean).join(' ') || '—')}</b>${l.version ? `<small>${esc(l.version)}</small>` : ''}</div>
           <div><label>Fecha del lead</label><b>${fmtD(l.fechaLead)}</b><small>${esc(l.origen || 'Origen sin definir')} · ${l.fechaContacto ? 'Contactado ' + fmtD(l.fechaContacto) : 'sin contactar'}</small></div>
@@ -326,7 +327,7 @@ function abrirFicha(id, foco) {
     ${htmlVentaFicha(l)}
     <div class="form-sect" id="sec-cotizaciones">Cotizaciones (${cots.length})</div>
     <div class="gest-envio" style="margin:0 0 10px"><button class="btn btn-sm btn-primary-dark" onclick="abrirFormCotizacion('${esc(l.id)}')">📄 Nueva cotización</button>
-      <button class="btn btn-sm btn-outline-dark" onclick="abrirCargaCotizacion('${esc(l.id)}')">⬆ Cargar cotización (PDF / imagen)</button></div>
+      <button class="btn btn-sm btn-outline-dark" onclick="abrirCargaCotizacion('${esc(l.id)}')">${cotCargadaDe(l.id) ? '⟳ Reemplazar documento de cotización' : '⬆ Cargar cotización (PDF / imagen)'}</button></div>
     ${cots.length ? `<table class="tabla-mini"><thead><tr><th>N°</th><th>Fecha</th><th>Vehículo</th><th style="text-align:right">Total</th><th>Pago</th><th>Estado</th><th></th></tr></thead><tbody>
       ${cots.map(c => `<tr><td><b>${esc(c.id)}</b>${c.tipo === 'cargada' ? '<div class="td-sub">Cargada</div>' : ''}</td><td>${fmtD(c.fecha)}</td><td>${esc([c.vehiculo.marca, c.vehiculo.referencia, c.vehiculo.version].filter(Boolean).join(' '))}</td>
         <td style="text-align:right"><b>${fmtCOP(c.total)}</b></td><td>${esc(c.formaPago || '—')}</td><td>${badgeCot(c)}</td>

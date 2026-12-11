@@ -26,7 +26,7 @@
  */
 
 // Versión del backend: la app avisa si la página espera una versión distinta
-const VERSION_BACKEND = '2026-12-08.2';
+const VERSION_BACKEND = '2026-12-11.1';
 
 const CONFIG = {
   EMPRESA: {
@@ -824,7 +824,9 @@ function guardarCotizacion_(u, cot, pdfBase64, archivo) {
     if (!lead) throw new Error('No existe el lead ' + cot.leadId);
     if (!puedeVer_(u, lead)) throw new Error('Este lead pertenece a otro comercial');
     const todas = leerCotizaciones_();
-    const previa = cot.id ? todas.filter(x => x.id === cot.id)[0] || null : null;
+    let previa = cot.id ? todas.filter(x => x.id === cot.id)[0] || null : null;
+    // un solo documento cargado por lead: si ya existe, el nuevo archivo lo reemplaza (mismo número)
+    if (!previa && cot.tipo === 'cargada') { previa = todas.filter(x => x.leadId === cot.leadId && x.tipo === 'cargada')[0] || null; if (previa) cot.id = previa.id; }
     const ahora = new Date().toISOString();
     if (!previa) {
       const anio = hoyISO_().slice(0, 4);

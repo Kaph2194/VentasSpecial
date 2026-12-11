@@ -52,6 +52,8 @@ function abrirFormCotizacion(leadId, cotId) {
   const c = _cot, v = c.vehiculo, cl = c.cliente;
   const num = (id, val, ph) => `<input type="number" min="0" step="1000" id="${id}" value="${esc(val === 0 ? 0 : val || '')}" placeholder="${ph || '0'}" oninput="leerFormCot()"/>`;
   abrirModal(prev ? `Editar cotización ${esc(c.id)}` : `Nueva cotización — ${esc(l.id)} · ${esc(l.prospecto)}`, `
+    ${prev ? '' : `<div class="doc-cot doc-cot-form"><span>📎 ¿La cotización ya está hecha en otro lugar?${cotCargadaDe(leadId) ? ' Este lead ya tiene su documento (' + esc(cotCargadaDe(leadId).id) + '): al subir otro se reemplaza.' : ''}</span>
+      <button class="btn btn-sm btn-outline-dark" onclick="cerrarModal();abrirCargaCotizacion('${esc(leadId)}')">⬆ Subir el archivo</button></div>`}
     <div class="cot-layout">
      <div class="cot-form">
       <div class="form-grid form-grid-3">
@@ -167,23 +169,68 @@ async function guardarCotizacionForm(btn) {
 const nombrePDF = c => `${c.id} ${(c.cliente || {}).nombre || ''} ${c.vehiculo.marca} ${c.vehiculo.referencia}`.replace(/[\\/:*?"<>|]+/g, ' ').replace(/\s+/g, '_') + '.pdf';
 
 // ===== CARGAR UNA COTIZACIÓN EXISTENTE (PDF / imagen) =====
-function abrirCargaCotizacion(leadId) {
+// Cada lead tiene un solo documento de cotización cargado (hecho fuera de la plataforma): subir otro lo reemplaza
+function cotCargadaDe(leadId) { return S.cotizaciones.find(c => c.leadId === leadId && c.tipo === 'cargada') || null; }
+function abrirCargaCotizacion(leadId, archivo) {
   const l = S.leads.find(x => x.id === leadId); if (!l) return;
-  abrirModal(`Cargar cotización — ${esc(l.id)} · ${esc(l.prospecto)}`, `
+  const ex = cotCargadaDe(leadId), v = ex ? ex.vehiculo || {} : {};
+  abrirModal(ex ? `Reemplazar cotización ${esc(ex.id)} — ${esc(l.id)} · ${esc(l.prospecto)}` : `Cargar cotización — ${esc(l.id)} · ${esc(l.prospecto)}`, `
+    ${ex ? `<div class="aviso-doc">📎 Este lead ya tiene su documento de cotización: <b>${esc(ex.id)}</b> (${esc(ex.archivo && ex.archivo.nombre || 'archivo')}) <button class="btn btn-sm btn-outline-dark" onclick="descargarCotizacion('${esc(ex.id)}')">⬇ Ver</button><br>
+      Solo se permite <b>un documento por lead</b>: el archivo que subas <b>reemplaza</b> al anterior y conserva el mismo número.</div>` : ''}
     <div class="form-group"><label>Archivo (PDF, JPG o PNG — máx. 8 MB) *</label><input type="file" id="cc_archivo" accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/*"/></div>
     <div class="form-grid form-grid-3" style="margin-top:12px">
-      <div class="form-group"><label>Marca *</label><input id="cc_marca" list="dl-marcas" value="${esc(l.marca || '')}" oninput="actualizarDlReferencias('cc_marca','dl-refs')"/></div>
-      <div class="form-group"><label>Referencia *</label><input id="cc_ref" list="dl-refs" value="${esc(l.referencia || '')}"/></div>
-      <div class="form-group"><label>Versión / año</label><input id="cc_version" value="${esc(l.version || '')}"/></div>
-      <div class="form-group"><label>Valor total *</label><input type="number" min="0" step="1000" id="cc_total" value="${esc(l.valorEstimado || '')}"/></div>
-      <div class="form-group"><label>Forma de pago</label><select id="cc_pago">${['Contado', 'Crédito', 'Leasing'].map(f => `<option>${f}</option>`).join('')}</select></div>
+      <div class="form-group"><label>Marca *</label><input id="cc_marca" list="dl-marcas" value="${esc(v.marca || l.marca || '')}" oninput="actualizarDlReferencias('cc_marca','dl-refs')"/></div>
+      <div class="form-group"><label>Referencia *</label><input id="cc_ref" list="dl-refs" value="${esc(v.referencia || l.referencia || '')}"/></div>
+      <div class="form-group"><label>Versión / año</label><input id="cc_version" value="${esc(v.version || l.version || '')}"/></div>
+      <div class="form-group"><label>Valor total *</label><input type="number" min="0" step="1000" id="cc_total" value="${esc(ex ? ex.total : l.valorEstimado || '')}"/></div>
+      <div class="form-group"><label>Forma de pago</label><select id="cc_pago">${['Contado', 'Crédito', 'Leasing'].map(f => `<option${ex && ex.formaPago === f ? ' selected' : ''}>${f}</option>`).join('')}</select></div>
       <div class="form-group"><label>Fecha</label><input type="date" id="cc_fecha" value="${hoyISO()}"/></div>
-      <div class="form-group"><label>Validez (días)</label><input type="number" id="cc_validez" value="${VALIDEZ_COTIZACION}"/></div>
+      <div class="form-group"><label>Validez (días)</label><input type="number" id="cc_validez" value="${ex ? ex.validezDias || VALIDEZ_COTIZACION : VALIDEZ_COTIZACION}"/></div>
     </div>
-    <div class="form-group" style="margin-top:10px"><label>Observaciones</label><textarea id="cc_obs" rows="2"></textarea></div>
-    <p class="nota-cal">El archivo queda guardado con un número de cotización consecutivo en la carpeta de Drive del lead y se puede descargar, compartir o enviar desde la app.</p>`,
-    `<button class="btn btn-primary-dark" onclick="guardarCargaCotizacion('${esc(leadId)}',this)">⬆ Cargar</button>`, 'modal-md');
+    <div class="form-group" style="margin-top:10px"><label>Observaciones</label><textarea id="cc_obs" rows="2">${esc(ex ? ex.observaciones || '' : '')}</textarea></div>
+    <p class="nota-cal">El archivo queda guardado con un número de cotización en la carpeta de Drive del lead y se puede descargar, compartir o enviar desde la app. Cada lead tiene un solo documento cargado.</p>`,
+    `<button class="btn btn-primary-dark" onclick="guardarCargaCotizacion('${esc(leadId)}',this)">${ex ? '⟳ Reemplazar documento' : '⬆ Cargar'}</button>`, 'modal-md');
   actualizarDlReferencias('cc_marca', 'dl-refs');
+  if (archivo) { try { const dt = new DataTransfer(); dt.items.add(archivo); $('cc_archivo').files = dt.files; } catch (e) { /* navegador sin DataTransfer: se elige a mano */ } }
+}
+/** Elegir un archivo desde la ficha o el tablero y abrir la carga con el archivo ya puesto. */
+function elegirArchivoCotizacion(leadId) {
+  const inp = document.createElement('input'); inp.type = 'file'; inp.accept = '.pdf,.jpg,.jpeg,.png,application/pdf,image/*';
+  inp.onchange = () => { if (inp.files[0]) abrirCargaCotizacion(leadId, inp.files[0]); };
+  inp.click();
+}
+function soltarArchivoCotizacion(ev, leadId) {
+  ev.preventDefault(); ev.currentTarget.classList.remove('doc-over');
+  const f = ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files[0];
+  if (!f) return;
+  if (!/pdf|image/i.test(f.type) && !/\.(pdf|jpe?g|png)$/i.test(f.name)) { mostrarToast('Solo PDF, JPG o PNG', 'error'); return; }
+  abrirCargaCotizacion(leadId, f);
+}
+/** Recuadro del documento de cotización (arriba en la ficha del lead). */
+function htmlDocCotizacion(l) {
+  const ex = cotCargadaDe(l.id);
+  return `<div class="doc-cot${ex ? ' doc-ok' : ''}" ondragover="event.preventDefault();this.classList.add('doc-over')" ondragleave="this.classList.remove('doc-over')" ondrop="soltarArchivoCotizacion(event,'${esc(l.id)}')">
+    ${ex ? `<span>📎 <b>Cotización cargada ${esc(ex.id)}</b> · ${esc(ex.archivo && ex.archivo.nombre || '')} · ${fmtCOP(ex.total)}</span>
+      <span><button class="btn btn-sm btn-outline-dark" onclick="descargarCotizacion('${esc(ex.id)}')">⬇ Ver</button>
+      <button class="btn btn-sm btn-outline-dark" onclick="elegirArchivoCotizacion('${esc(l.id)}')">⟳ Reemplazar</button></span>`
+    : `<span>📎 <b>Cotización hecha en otro lugar:</b> arrastra aquí el PDF o la imagen</span>
+      <button class="btn btn-sm btn-primary-dark" onclick="elegirArchivoCotizacion('${esc(l.id)}')">⬆ Subir archivo</button>`}
+  </div>`;
+}
+/** Desde la pestaña Cotizaciones: elegir el lead y luego el archivo. */
+function abrirCargaCotizacionGeneral() {
+  const leads = S.leads.filter(esActivo).sort((a, b) => String(a.prospecto).localeCompare(String(b.prospecto)));
+  abrirModal('Cargar cotización hecha en otro lugar', `
+    <div class="form-group"><label>Lead *</label><input id="cg_lead" list="dl-cg-leads" placeholder="Escribe el nombre, el teléfono o el # de lead…" autocomplete="off"/>
+      <datalist id="dl-cg-leads">${leads.map(l => `<option value="${esc(l.id)} · ${esc(l.prospecto)} · ${esc(l.telefono)}${cotCargadaDe(l.id) ? ' (ya tiene documento)' : ''}">`).join('')}</datalist></div>
+    <p class="nota-cal">Cada lead tiene un solo documento de cotización cargado; si ya tiene uno, el nuevo lo reemplaza.</p>`,
+    `<button class="btn btn-primary-dark" onclick="continuarCargaGeneral()">Continuar →</button>`, 'modal-md');
+  setTimeout(() => $('cg_lead') && $('cg_lead').focus(), 50);
+}
+function continuarCargaGeneral() {
+  const id = String($('cg_lead').value || '').split(' · ')[0].trim();
+  if (!S.leads.some(l => l.id === id)) { mostrarToast('Elige un lead de la lista', 'error'); return; }
+  cerrarModal(); abrirCargaCotizacion(id);
 }
 async function guardarCargaCotizacion(leadId, btn) {
   const f = $('cc_archivo').files[0]; const l = S.leads.find(x => x.id === leadId);
@@ -191,17 +238,19 @@ async function guardarCargaCotizacion(leadId, btn) {
   if (f.size > 8 * 1024 * 1024) { mostrarToast('El archivo supera 8 MB', 'error'); return; }
   const total = Number($('cc_total').value) || 0;
   if (!$('cc_marca').value.trim() || !$('cc_ref').value.trim() || !total) { mostrarToast('Marca, referencia y valor total son obligatorios', 'error'); return; }
-  const c = { leadId, tipo: 'cargada', estado: 'emitida', fecha: $('cc_fecha').value || hoyISO(), validezDias: Number($('cc_validez').value) || VALIDEZ_COTIZACION,
+  const ex = cotCargadaDe(leadId);
+  const c = { leadId, tipo: 'cargada', estado: ex ? ex.estado : 'emitida', fecha: $('cc_fecha').value || hoyISO(), validezDias: Number($('cc_validez').value) || VALIDEZ_COTIZACION,
     cliente: { nombre: l.prospecto, documento: l.documento || '', telefono: l.telefono, correo: l.correo || '', ciudad: l.ciudad || '' },
     vehiculo: { marca: $('cc_marca').value.trim(), referencia: $('cc_ref').value.trim(), version: $('cc_version').value.trim(), modelo: '', color: '' },
     precioLista: total, descuento: 0, accesorios: [], total, formaPago: $('cc_pago').value, observaciones: $('cc_obs').value.trim() };
   c.validaHasta = sumarDias(c.fecha, c.validezDias);
+  if (ex) c.id = ex.id;   // un solo documento por lead: se reemplaza el anterior con el mismo número
   await conEspera(btn, async () => {
     try {
       const base64 = await blobABase64(f);
       const r = await api('guardarCotizacion', { cotizacion: c, archivo: { nombre: f.name, mime: f.type || 'application/octet-stream', base64 } });
       upsertCotizacion(r.cotizacion); upsertLead(r.lead); S.version = null;
-      cerrarModal(); mostrarToast(`Cotización ${r.cotizacion.id} cargada`, 'success'); abrirFicha(leadId, 'cotizaciones');
+      cerrarModal(); mostrarToast(ex ? `Documento de la cotización ${r.cotizacion.id} reemplazado` : `Cotización ${r.cotizacion.id} cargada`, 'success'); abrirFicha(leadId);
     } catch (e) { mostrarToast(e.message, 'error'); }
   });
 }

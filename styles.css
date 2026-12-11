@@ -559,3 +559,16 @@ button.user-chip:hover{background:rgba(255,255,255,.12)}
 .kb-stack{display:flex;flex-direction:column;gap:14px;min-width:0}
 .kb-stack .kb-col{min-height:0}
 .fila-desc td .st{opacity:.9}
+
+/* Documento de cotización cargado (uno por lead) */
+.doc-cot{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin:10px 0 4px;padding:10px 12px;border:2px dashed var(--g300,#cbd5e1);border-radius:10px;background:#f8fafc;font-size:13px}
+.doc-cot.doc-ok{border-style:solid;border-color:#86efac;background:#f0fdf4}
+.doc-cot.doc-over{border-color:var(--brand,#2C4887);background:#E9EEF8}
+.doc-cot-form{margin:0 0 12px}
+.aviso-doc{background:#fffbeb;border:1px solid #fde68a;border-radius:8px;padding:8px 10px;margin-bottom:10px;font-size:13px;line-height:1.6}
+.kb-card{display:flex !important;flex-direction:row !important;align-items:center;justify-content:space-between;gap:6px;text-align:left}
+.kb-nom{min-width:0;overflow:hidden;text-overflow:ellipsis}
+.kb-clip{flex:none;opacity:.35;font-size:13px;padding:0 2px;border-radius:4px;cursor:pointer}
+.kb-card:hover .kb-clip{opacity:.8}
+.kb-clip:hover{opacity:1;background:#E9EEF8}
+.kb-clip-ok{opacity:1;filter:hue-rotate(80deg)}
